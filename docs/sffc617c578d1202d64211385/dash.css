@@ -136,6 +136,11 @@ img.pl { width: 16px; height: 16px; vertical-align: -3px; }
 img.pl.pltag-img { margin-left: 3px; }
 .pltag { font-size: 11px; color: var(--text-secondary); margin-left: 3px; text-transform: none; letter-spacing: 0; }
 .board th img.pl { width: 15px; height: 15px; }
+/* column header tooltips (card #540) */
+.th-tip { position: fixed; z-index: 50; max-width: 260px; padding: 7px 10px; border-radius: 8px; background: var(--text-primary); color: var(--surface-1);
+          font-size: 12.5px; line-height: 1.35; font-weight: 500; letter-spacing: 0; text-transform: none; white-space: normal; pointer-events: none;
+          box-shadow: 0 4px 14px rgba(0, 0, 0, .18); }
+.board th[data-tip] { -webkit-touch-callout: none; }
 
 /* comments */
 .cm-list { display: grid; gap: 10px; max-height: 420px; overflow-y: auto; }

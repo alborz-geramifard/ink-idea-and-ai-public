@@ -933,13 +933,22 @@ function renderBoard() {
   const ecols = ENG.slice().sort((a, b) => sum(b[0]) - sum(a[0]));
   const {key, asc} = state.sort;
   rows.sort((a, b) => ((key === "n" ? a.n - b.n : (a[key] ?? -1) - (b[key] ?? -1))) * (asc ? 1 : -1));
-  const cols = [["n", "Cartoon"], ["total", `<span title="Total views on all platforms">∑</span>`], ["change", `<span title="Views since the same time yesterday">Δ (1D)</span>`], ...pcols.map(p => [p.k, iconHtml(p)]), ["inter", `<span title="Total interactions: likes, comments, shares, saves">∑</span>`], ...ecols.map(([k, l, ic]) => [k, `<span title="${l}">${ic}</span>`]),
-                ["rate", `<span title="Engagement rate: interactions per 100 views">Eng %</span>`],
-                ["aw", `<span title="Average watch time per view on the selected platforms, weighted by views">⏱ Avg</span>`],
-                ["tc", `<span title="TikTok: watched to the end">✓ ${iconHtml(PLAT[0])}</span>`],
-                [null, "Trend"]];
-  $("board").innerHTML = `<thead><tr>${cols.map(([k, l]) =>
-      `<th ${k ? `data-k="${k}"` : ""} class="${k === key ? "sorted" + (asc ? " asc" : "") : ""}">${l}</th>`).join("")}</tr></thead><tbody>` +
+  // every header says what it means on hover (card #540): [key, label, tooltip]; the tooltip covers the whole header cell
+  const plain = h => h.replace(/ title="[^"]*"/g, "");   // the header tooltip replaces the logos' own titles
+  const ENG_TIP = {saves: "Saves (bookmarks) on the selected platforms",
+                   new_followers: "New followers gained from this cartoon on the selected platforms (only where the platform reports it)"};
+  const cols = [["n", "Cartoon", "Cartoon number and title. Click a row to see its history"],
+                ["total", "∑", "Views: total views on the selected platforms"],
+                ["change", "Δ (1D)", "Views gained since the same time yesterday"],
+                ...pcols.map(p => [p.k, plain(iconHtml(p)), `Views on ${p.label}`]),
+                ["inter", "∑", "Interactions: likes + comments + shares + saves on the selected platforms"],
+                ...ecols.map(([k, l, ic]) => [k, ic, ENG_TIP[k] || `${l} on the selected platforms`]),
+                ["rate", "Eng %", "Engagement rate: interactions (likes + comments + shares + saves) per 100 views on the selected platforms. 5% = 5 interactions for every 100 views"],
+                ["aw", "⏱ Avg", "Average watch time: seconds watched per view on the selected platforms, weighted by views"],
+                ["tc", `✓ ${plain(iconHtml(PLAT[0]))}`, "TikTok completion rate: % of TikTok views watched to the end"],
+                [null, "Trend", "Total views over the selected date range"]];
+  $("board").innerHTML = `<thead><tr>${cols.map(([k, l, tip]) =>
+      `<th ${k ? `data-k="${k}"` : ""} data-tip="${esc(tip)}" aria-label="${esc(tip)}" class="${k === key ? "sorted" + (asc ? " asc" : "") : ""}">${l}</th>`).join("")}</tr></thead><tbody>` +
     rows.map((row, i) => `<tr data-n="${row.n}" class="${[row.n === state.sel ? "sel" : "", i >= TOP_N && row.n !== state.sel ? "more" : ""].join(" ").trim()}">
       <td><div class="cell-cartoon">${thumb(row.n)}<span>${num(row.n)} ${esc(row.c.title)}${formatTag(row.c.format)}</span></div></td>
       <td><b>${fmt(row.total)}</b></td>
@@ -949,6 +958,7 @@ function renderBoard() {
       <td>${row.tc == null ? "–" : fmt(row.tc, 1) + "%"}</td>
       <td>${spark(row.trend)}</td></tr>`).join("") + "</tbody>";
   fitBoard(rows.length);
+  if (!$("board").dataset.tips) { $("board").dataset.tips = "1"; thTips($("board")); }
   $("board").querySelector("thead").onclick = e => {
     const th = e.target.closest("th[data-k]"); if (!th) return;
     const k = th.dataset.k;
@@ -961,6 +971,25 @@ function renderBoard() {
     renderBoard(); renderDetail(); renderComments();
     if (state.sel) $("detail").scrollIntoView({behavior: "smooth", block: "nearest"});
   };
+}
+
+// header tooltips (card #540): shows a column's data-tip at once on hover, or on a long press on touch screens.
+// A fixed box on <body>, so the table's scroll box can't clip it; the slow native title is not used.
+function thTips(table) {
+  let box = $("thTip");
+  if (!box) { box = document.createElement("div"); box.id = "thTip"; box.className = "th-tip"; box.setAttribute("role", "tooltip"); box.hidden = true; document.body.appendChild(box); }
+  const show = th => {
+    box.textContent = th.dataset.tip; box.hidden = false;
+    const r = th.getBoundingClientRect(), b = box.getBoundingClientRect();
+    box.style.left = Math.max(8, Math.min(r.left + r.width / 2 - b.width / 2, innerWidth - b.width - 8)) + "px";
+    box.style.top = (r.bottom + 6 + b.height > innerHeight ? r.top - b.height - 6 : r.bottom + 6) + "px";
+  };
+  const hide = () => { box.hidden = true; };
+  table.addEventListener("pointerover", e => { const th = e.target.closest("th[data-tip]"); th ? show(th) : hide(); });
+  table.addEventListener("pointerleave", hide);
+  table.addEventListener("contextmenu", e => { const th = e.target.closest("th[data-tip]"); if (th) { e.preventDefault(); show(th); } });
+  addEventListener("scroll", hide, {passive: true});
+  table.closest(".scroll")?.addEventListener("scroll", hide, {passive: true});
 }
 
 // the table shows the first TOP_N rows; an arrow under it expands the full table, so the page scrolls instead of
@@ -1023,6 +1052,7 @@ function renderDetail() {
       const bits = [d.reach != null ? `reach ${fmt(d.reach)}` : "", inter(d) ? ENG.filter(([k]) => d[k]).map(([k, l, ic]) => `${ic} ${fmt(d[k])}`).join(" ") : "",
                     d.avg_watch_s ? `avg watch ${fmt(Math.min(d.avg_watch_s, 999), 1)} s` : "",
                     d.completion_pct != null ? `${fmt(d.completion_pct, 1)}% watched to the end` : "",
+                    d.stayed_pct != null ? `${fmt(d.stayed_pct, 1)}% stayed to watch` : "",   // YouTube Studio (card #532)
                     d.link_clicks ? `${fmt(d.link_clicks)} link clicks` : ""].filter(Boolean);
       return line(iconHtml(p), d, bits.length ? ` <span class="muted">· ${bits.join(" · ")}</span>` : "");
     }).join("") + (cms.length ? `<h3 class="cm-head">Comments</h3>${cms.map(x => commentHtml(x, false)).join("")}` : "");
