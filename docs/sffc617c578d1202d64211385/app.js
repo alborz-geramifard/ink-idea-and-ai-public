@@ -1055,7 +1055,9 @@ function renderDetail() {
                     d.stayed_pct != null ? `${fmt(d.stayed_pct, 1)}% stayed to watch` : "",   // YouTube Studio (card #532)
                     d.link_clicks ? `${fmt(d.link_clicks)} link clicks` : ""].filter(Boolean);
       return line(iconHtml(p), d, bits.length ? ` <span class="muted">· ${bits.join(" · ")}</span>` : "");
-    }).join("") + (cms.length ? `<h3 class="cm-head">Comments</h3>${cms.map(x => commentHtml(x, false)).join("")}` : "");
+    }).join("") + (c.tiktok_recut ? line(`${iconHtml(PLAT[0])} <span class="muted">re-cut</span>`, c.tiktok_recut,   // card #532: punch-first re-cut, its own row
+      c.tiktok_recut.completion_pct != null ? ` <span class="muted">· ${fmt(c.tiktok_recut.completion_pct, 1)}% watched to the end</span>` : "") : "")
+    + (cms.length ? `<h3 class="cm-head">Comments</h3>${cms.map(x => commentHtml(x, false)).join("")}` : "");
 }
 
 // ---- everything ---------------------------------------------------------------------
