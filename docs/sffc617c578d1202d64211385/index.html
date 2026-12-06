@@ -11,6 +11,9 @@
 <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png?v=751de7ae5a">
 <link rel="icon" type="image/png" sizes="192x192" href="favicon-192.png?v=2c00a92969">
 <link rel="apple-touch-icon" href="apple-touch-icon.png?v=1105770fa1">
+<!-- card #614: open the data Worker's connection while the page loads (saves the TLS handshake on the first request) -->
+<link rel="preconnect" href="https://ink-analytics.inkideaandai.workers.dev" crossorigin>
+<link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
 <link rel="stylesheet" href="dash.css?v=fc12342271">
 </head>
 <body>
@@ -144,7 +147,8 @@
   <footer class="muted">Refreshed every 10 minutes and whenever this page opens (X every 3 h) · data encrypted end to end · stays signed in for 1 day on this browser</footer>
 </main>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/echarts/5.5.0/echarts.min.js"></script>
-<script src="app.js?v=9548b2810d"></script>
+<!-- defer (card #614): both download alongside the page and still run in this order -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/echarts/5.5.0/echarts.min.js" defer></script>
+<script src="app.js?v=03cb2c55f9" defer></script>
 </body>
 </html>

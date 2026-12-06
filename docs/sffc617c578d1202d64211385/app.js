@@ -133,12 +133,7 @@ async function loadBlob(tries = 3) {   // a busy Worker answers 503 now and then
       const h = await fetch(DATA_URL + "?head&t=" + Date.now(), {cache: "no-store"});
       if (!h.ok) throw new Error("no data");
       const [ver, n] = (await h.text()).split(" ");
-      const parts = await Promise.all([...Array(+n).keys()].map(async i => {
-        const r = await fetch(`${DATA_URL}?part=${i}&ver=${encodeURIComponent(ver)}&t=${Date.now()}`, {cache: "no-store"});
-        if (!r.ok) throw new Error("no data");
-        return r.text();
-      }));
-      const blob = JSON.parse(parts.join(""));
+      const blob = await fetchParts(ver, +n);
       DATA_VER = ver;
       return blob;
     } catch (e) {
@@ -146,6 +141,16 @@ async function loadBlob(tries = 3) {   // a busy Worker answers 503 now and then
       await new Promise(res => setTimeout(res, 1500 * i));
     }
   }
+}
+// one version's parts, in parallel. A pinned version never changes, so the browser may keep it (card #614: the Worker
+// marks these immutable); no cache-busting ?t= here.
+async function fetchParts(ver, n) {
+  const parts = await Promise.all([...Array(n).keys()].map(async i => {
+    const r = await fetch(`${DATA_URL}?part=${i}&ver=${encodeURIComponent(ver)}`);
+    if (!r.ok) throw new Error("no data");
+    return r.text();
+  }));
+  return JSON.parse(parts.join(""));
 }
 async function dataVersion() {
   const r = await fetch(DATA_URL + "?version&t=" + Date.now(), {cache: "no-store"});
@@ -155,8 +160,56 @@ async function decrypt(key, blob) {
   let plain = await crypto.subtle.decrypt({name: "AES-GCM", iv: b64(blob.iv), additionalData: enc.encode(blob.aad)}, key, b64(blob.ct));
   if (blob.zip === "gzip")   // gzipped before sealing since card #475 (15.5 MB -> ~1.8 MB)
     plain = await new Response(new Blob([plain]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
-  return JSON.parse(new TextDecoder().decode(plain));
+  return unpack(JSON.parse(new TextDecoder().decode(plain)));
 }
+// stats.py packed(): a cartoon's fields that didn't change since the previous snapshot are left out and named in
+// "=" (1 = all of them); put them back, sharing the previous snapshot's objects (card #614: 7 MB -> 0.6 MB)
+function unpack(d) {
+  if (!d || !d.packed || !d.snapshots) return d;
+  let prev = {};
+  for (const s of d.snapshots) {
+    const cs = s.cartoons || {};
+    for (const n in cs) {
+      const c = cs[n], same = c["="];
+      if (same === undefined) continue;
+      const p = prev[n] || {}, out = {};
+      for (const k of (same === 1 ? Object.keys(p) : same)) if (k in p) out[k] = p[k];
+      for (const k in c) if (k !== "=") out[k] = c[k];
+      cs[n] = out;
+    }
+    prev = cs;
+  }
+  delete d.packed;
+  return d;
+}
+
+// The last data this browser unlocked, still encrypted, in IndexedDB (card #614): a signed-in visit draws it at once
+// and swaps in the newer version when it has downloaded, instead of a blank page for ~4 s.
+const IDB = {
+  open() {
+    return new Promise((res, rej) => {
+      const r = indexedDB.open("ink-stats", 1);
+      r.onupgradeneeded = () => r.result.createObjectStore("kv");
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    });
+  },
+  async get(k) {
+    try {
+      const db = await IDB.open();
+      return await new Promise(res => { const q = db.transaction("kv").objectStore("kv").get(k); q.onsuccess = () => res(q.result); q.onerror = () => res(null); });
+    } catch (e) { return null; }
+  },
+  async set(k, v) {
+    try {
+      const db = await IDB.open();
+      await new Promise(res => { const tx = db.transaction("kv", "readwrite"); tx.objectStore("kv").put(v, k); tx.oncomplete = tx.onerror = () => res(); });
+    } catch (e) {}
+  },
+  async clear() {
+    try { const db = await IDB.open(); db.transaction("kv", "readwrite").objectStore("kv").clear(); } catch (e) {}
+  },
+};
+const remember = blob => IDB.set("data", {ver: DATA_VER, blob});
 function saved() {
   try {
     const s = JSON.parse(localStorage.getItem(SESSION) || "null");
@@ -174,12 +227,26 @@ const LOCAL = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
   if (LOCAL) {
     try {
       const r = await fetch("local-data.json?t=" + Date.now(), {cache: "no-store"});
-      if (r.ok) { DATA = await r.json(); start(); return; }
+      if (r.ok) { DATA = unpack(await r.json()); start(); return; }
     } catch (e) {}
     $("loginMsg").textContent = "Local test: run python3 Scripts/stats.py --local-dashboard to open without a login.";
   }
   const s = saved();
   if (!s) return;
+  let key;
+  try {
+    key = await crypto.subtle.importKey("raw", b64(s.k), {name: "AES-GCM"}, false, ["encrypt", "decrypt"]);
+  } catch (e) { try { localStorage.removeItem(SESSION); } catch (e2) {} return; }
+  const cached = await IDB.get("data");   // draw the last data right away, then fetch the new one (card #614)
+  if (cached && cached.blob && cached.blob.salt === s.salt) {
+    try {
+      DATA = await decrypt(key, cached.blob);
+      KEY = key; IV = cached.blob.iv; DATA_VER = cached.ver || "";
+      start();
+      if (await loadIfNew()) renderAll();
+      return;
+    } catch (e) { DATA = null; }   // unreadable: fall through to a normal load
+  }
   let blob;
   try {
     blob = await loadBlob();
@@ -189,9 +256,9 @@ const LOCAL = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
   }
   try {
     if (blob.salt !== s.salt) throw new Error("password changed");
-    const key = await crypto.subtle.importKey("raw", b64(s.k), {name: "AES-GCM"}, false, ["encrypt", "decrypt"]);
     DATA = await decrypt(key, blob);
     KEY = key; IV = blob.iv;
+    remember(blob);
     start();
   } catch (e) {
     try { localStorage.removeItem(SESSION); } catch (e2) {}
@@ -219,6 +286,7 @@ $("loginForm").addEventListener("submit", async e => {
                                         base, {name: "AES-GCM", length: 256}, true, ["encrypt", "decrypt"]);
     DATA = await decrypt(key, blob);
     KEY = key; IV = blob.iv;
+    remember(blob);
   } catch (err) {
     fails++;
     const wait = Math.min(60, 2 ** fails);   // each wrong guess waits longer
@@ -236,8 +304,9 @@ $("loginForm").addEventListener("submit", async e => {
   start();
 });
 
-function lock() {   // sign out: forget the saved key, wipe memory, back to sign-in
+function lock() {   // sign out: forget the saved key and the cached data, wipe memory, back to sign-in
   try { localStorage.removeItem(SESSION); } catch (e) {}
+  IDB.clear();
   DATA = null;
   Object.values(charts).forEach(c => c.dispose());
   location.replace(location.pathname);
@@ -270,18 +339,18 @@ async function askFresh() {
 async function askFreshOnce() {
   if (LOCAL) return;   // the local page shows the history on disk; refreshes belong to the live dashboard
   try { await fetch(REFRESH_URL, {method: "POST"}); } catch (e) { return; }   // Worker unreachable: keep what we have
-  REFRESH = "refreshing…"; renderAll();
+  REFRESH = "refreshing…"; renderUpdated();
   const until = Date.now() + 5 * 60 * 1000;
   while (Date.now() < until) {
     await new Promise(r => setTimeout(r, 15000));
     if (!DATA) return;   // signed out meanwhile
     if (await loadIfNew()) {
       REFRESH = "just refreshed"; renderAll();
-      setTimeout(() => { if (REFRESH === "just refreshed") { REFRESH = ""; renderAll(); } }, 60000);
+      setTimeout(() => { if (REFRESH === "just refreshed") { REFRESH = ""; renderUpdated(); } }, 60000);
       return;
     }
   }
-  REFRESH = "no fresh numbers (is the Mac asleep?)"; renderAll();
+  REFRESH = "no fresh numbers (is the Mac asleep?)"; renderUpdated();
 }
 async function loadIfNew() {   // a newer data upload than the one shown: load it (true when it did)
   try {
@@ -290,6 +359,7 @@ async function loadIfNew() {   // a newer data upload than the one shown: load i
     const blob = await loadBlob();
     if (blob.iv === IV) return false;
     DATA = await decrypt(KEY, blob); IV = blob.iv;
+    remember(blob);
     return true;
   } catch (e) { return false; }
 }
@@ -324,7 +394,7 @@ const rate = c => { const v = cartoonViews(c); const i = on().reduce((a, p) => a
 const watch = (c, k) => { const v = c[k] && c[k].avg_watch_s; return v > 0 && v < 60 ? v : null; };
 const thumb = (n, cls = "thumb") => `<img src="thumbs/${+n}.jpg" data-big="thumbs/${+n}-lg.jpg" class="${cls}" alt="" loading="lazy">`;
 
-// hover a thumbnail: show the cartoon large next to the pointer. The large files are preloaded; until one
+// hover a thumbnail: show the cartoon large next to the pointer. The large file loads on the first hover; until it
 // is ready the small thumbnail is shown scaled up, so the box is never empty or showing the previous cartoon.
 const preview = document.createElement("img");
 preview.className = "ink-zoom"; preview.alt = ""; preview.hidden = true;
@@ -1096,12 +1166,16 @@ const perfSort = () => { try { return localStorage.getItem("ink-perf-sort") || "
     b.onclick = () => { try { localStorage.setItem("ink-age-all", ageAll() ? "0" : "1"); } catch (e) {} sync(); renderAge(); };
   } }
 
-function renderAll() {
-  document.querySelectorAll("#range button").forEach(b => b.classList.toggle("on", +b.dataset.r === state.range));
+function renderUpdated() {   // the "Updated …" line alone: a status change doesn't redraw every chart (card #614)
+  if (!DATA) return;
   const now = latest(), errs = Object.keys(now.errors || {});
   $("updated").textContent = `Updated ${new Date(now.updated).toLocaleString([], {dateStyle: "medium", timeStyle: "short"})}` +
     ` · ${snaps().length} snapshot${snaps().length === 1 ? "" : "s"} since ${new Date(snaps()[0].updated).toLocaleDateString([], {month: "short", day: "numeric"})}` +
     (errs.length ? ` · couldn't refresh: ${errs.join(", ")}` : "") + (REFRESH ? ` · ${REFRESH}` : "");
+}
+function renderAll() {
+  document.querySelectorAll("#range button").forEach(b => b.classList.toggle("on", +b.dataset.r === state.range));
+  renderUpdated();
   const web = state.tab === "web", tl = state.tab === "timeline";
   document.querySelectorAll("#tab button").forEach(b => b.classList.toggle("on", b.dataset.t === state.tab));
   $("socialView").hidden = web || tl; $("webView").hidden = !web; $("tlView").hidden = !tl;
@@ -1110,7 +1184,8 @@ function renderAll() {
   fitCharts();   // charts sized while their tab was hidden come back squeezed (ECharts falls back to 100 px)
   if (web) { renderWeb(); return; }
   renderChanges(); renderTiles(); renderTrend(); renderAge(); renderEngTrend(); renderEngPosts(); renderWatch(); renderMix(); renderBoard(); renderDetail(); renderComments();
-  preloadBig();
+  // no preloadBig() here any more (card #614): it fetched all ~55 large pictures (7.9 MB) on every visit; the hover
+  // loads the one it needs and shows the small thumbnail scaled up until it arrives
 }
 
 // ---- timeline tab (card #155): the queued videos on a dated line, thumbnails only; hover one for the big picture.
@@ -1152,7 +1227,7 @@ async function tlSave() {
         throw new Error("saving needs the local server: python3 Scripts/dashboard_local.py");
       const res = await r.json();
       const d = await fetch("local-data.json?t=" + Date.now(), {cache: "no-store"});
-      if (d.ok) DATA = await d.json();
+      if (d.ok) DATA = unpack(await d.json());
       TL.edit = !res.ok; tlNote(res.msg, !res.ok);
       if (!res.ok) TL.order = tlTitles();
     } else {
@@ -1261,8 +1336,25 @@ function tlTagTable(o) {
     `<dt>${esc(n)}</dt><dd${d.includes(k) && k !== "threads" ? ' class="bad"' : ""}>${esc(t[k] || "(none)")}${d.includes(k) && k !== "threads" ? " · default" : ""}</dd>`).join("")}</dl></details>`;
 }
 
+// The Timeline pictures come as their own encrypted blob (card #614), fetched the first time the tab opens; until
+// then the frames are blank. The local page and older data still carry them inline (o.big).
+const BLANK = "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==";
+let MEDIA = null, MEDIA_VER = "", mediaLoading = false;
+async function loadMedia() {
+  const m = DATA.schedule && DATA.schedule.media;
+  if (!m || !KEY || m.ver === MEDIA_VER || mediaLoading) return;
+  mediaLoading = true;
+  try {
+    MEDIA = await decrypt(KEY, await fetchParts(m.ver, m.parts)); MEDIA_VER = m.ver;
+    if (state.tab === "timeline" && !TL.edit) renderTimeline();
+  } catch (e) {} finally { mediaLoading = false; }
+}
+function attachMedia(up) {
+  if (MEDIA) up.forEach(o => { if (!o.big && o.img && MEDIA[o.img]) o.big = MEDIA[o.img]; });
+}
 function renderTimeline() {
   const S = DATA.schedule, up = (S && S.upcoming) || [];
+  attachMedia(up); loadMedia();
   tlSettle();
   if (TL.edit && (!TL.order || !sameList([...TL.order].sort(), tlTitles().sort()))) TL.order = tlTitles();   // the queue changed under us
   const byTitle = Object.fromEntries(up.map(o => [o.title, o]));
@@ -1293,7 +1385,7 @@ function renderTimeline() {
   const first = vids[0], last = vids[vids.length - 1];
   const longDay = d => new Date(d).toLocaleDateString([], {weekday: "short", month: "short", day: "numeric"});
   const tick = () => {
-    $("tlNext").innerHTML = `<img src="${first.big || first.thumb}" alt="" class="tl-next-img">
+    $("tlNext").innerHTML = `<img src="${first.big || first.thumb || BLANK}" alt="" class="tl-next-img">
       <div><div class="tl-kicker">Next video</div><div class="tl-next-t">${num(first.n)} ${esc(first.title)}</div>
       <div class="tl-next-when"><b>${esc(untilText(new Date(first.date) - Date.now()))}</b> · ${esc(longDay(first.date))}, ${esc(hourText(new Date(first.date).getHours()))}</div>
       ${tlTagTable(first)}</div>`;
@@ -1331,7 +1423,7 @@ function renderTimeline() {
                                        o.video ? "" : "img-only", moved ? "moved" : "", onDay.length ? "holiday" : "",
                                        TL.edit && TL.pick === o.title ? "picked" : ""].join(" ");
     const card = o.video
-      ? `<img class="thumb tl-img" src="${o.big || o.thumb}" data-big="${o.big || o.thumb}" alt="No. ${esc(o.n)} ${esc(o.title)}" draggable="false"
+      ? `<img class="thumb tl-img" src="${o.big || o.thumb || BLANK}" data-big="${o.big || o.thumb || BLANK}" alt="No. ${esc(o.n)} ${esc(o.title)}" draggable="false"
            data-cap="${esc(`No. ${o.n} · ${o.title}`)}" data-when="${esc(`${when} · ${hour}`)}">${num(o.n, "tl-n")}`
       : `<span class="tl-ghost" title="${esc(`No. ${o.n} ${o.title}: image post, no video`)}">image<br>post${TL.edit ? `<small>${esc(o.title)}</small>` : ""}</span>`;
     const swapBtn = `<button class="tl-swap" data-swap aria-pressed="${TL.pick === o.title}" ` +
