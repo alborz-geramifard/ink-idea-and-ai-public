@@ -1173,9 +1173,28 @@ function renderUpdated() {   // the "Updated …" line alone: a status change do
     ` · ${snaps().length} snapshot${snaps().length === 1 ? "" : "s"} since ${new Date(snaps()[0].updated).toLocaleDateString([], {month: "short", day: "numeric"})}` +
     (errs.length ? ` · couldn't refresh: ${errs.join(", ")}` : "") + (REFRESH ? ` · ${REFRESH}` : "");
 }
+// "Last post … ago" in the header (card #634): hours and minutes since the newest posted_at of any cartoon on any
+// platform (falls back to State/instagram.yaml's last_posted_at). No seconds; ticks every 20 s on every tab.
+function lastPostTime() {
+  let best = 0;
+  for (const c of Object.values(latest().cartoons || {}))
+    for (const v of Object.values(c)) if (v && v.posted_at) { const t = Date.parse(v.posted_at); if (t > best) best = t; }
+  const S = DATA.schedule;
+  if (!best && S && S.last_at) best = Date.parse(S.last_at) || 0;
+  return best;
+}
+function renderLastPost() {
+  const box = $("lastPost"); if (!box || !DATA) return;
+  const at = lastPostTime();
+  box.hidden = !at; if (!at) return;
+  const m = Math.max(0, Math.floor((Date.now() - at) / 6e4)), h = Math.floor(m / 60);
+  $("lastPostAgo").textContent = `${h} h ${String(m % 60).padStart(2, "0")} m ago`;
+  box.title = `Last post went live ${new Date(at).toLocaleString([], {dateStyle: "medium", timeStyle: "short"})}`;
+}
+setInterval(renderLastPost, 20e3);
 function renderAll() {
   document.querySelectorAll("#range button").forEach(b => b.classList.toggle("on", +b.dataset.r === state.range));
-  renderUpdated();
+  renderUpdated(); renderLastPost();
   const web = state.tab === "web", tl = state.tab === "timeline";
   document.querySelectorAll("#tab button").forEach(b => b.classList.toggle("on", b.dataset.t === state.tab));
   $("socialView").hidden = web || tl; $("webView").hidden = !web; $("tlView").hidden = !tl;

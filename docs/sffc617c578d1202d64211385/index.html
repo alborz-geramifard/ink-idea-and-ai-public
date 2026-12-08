@@ -14,7 +14,7 @@
 <!-- card #614: open the data Worker's connection while the page loads (saves the TLS handshake on the first request) -->
 <link rel="preconnect" href="https://ink-analytics.inkideaandai.workers.dev" crossorigin>
 <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
-<link rel="stylesheet" href="dash.css?v=fc12342271">
+<link rel="stylesheet" href="dash.css?v=a972cf9296">
 </head>
 <body>
 <!-- Sign in: the page holds no data; data.json is AES-256-GCM, key = PBKDF2(username + password) -->
@@ -33,6 +33,7 @@
 <main id="app" hidden>
   <header class="top">
     <div class="brand"><img src="logo.png" alt="" class="logo sm"><div><h1>Ink Stats</h1><p class="muted" id="updated"></p></div></div>
+    <div class="since" id="lastPost" hidden title="Time since the last post went live"><span class="since-k">Last post</span><b id="lastPostAgo"></b></div>
     <div class="controls" role="toolbar" aria-label="Filters">
       <div class="seg" id="tab" role="tablist" aria-label="View">
         <button data-t="social" class="on" role="tab">Social</button><button data-t="web" role="tab">Website</button><button data-t="timeline" role="tab">Timeline</button>
@@ -149,6 +150,6 @@
 
 <!-- defer (card #614): both download alongside the page and still run in this order -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/echarts/5.5.0/echarts.min.js" defer></script>
-<script src="app.js?v=03cb2c55f9" defer></script>
+<script src="app.js?v=7c03c48b91" defer></script>
 </body>
 </html>
