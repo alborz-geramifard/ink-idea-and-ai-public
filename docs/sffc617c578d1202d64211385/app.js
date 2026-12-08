@@ -467,6 +467,10 @@ function renderChanges() {
   const fresh = commentList().filter(c => new Date(c.at).getTime() >= t(base));
   if (fresh.length) lines.push(`🗨️ <b>${fresh.length} new comment${fresh.length > 1 ? "s" : ""}</b>: ` +
     fresh.slice(0, 2).map(c => `@${esc(c.user)} on ${num(c.n)} “${esc(c.text.slice(0, 60))}”`).join(" · "));
+  // a comment counted in the last 24 h whose text the platform hides: say where it is (card #639)
+  const hidden = unreadComments(now).filter(u => (now.cartoons[u.n][u.p.k].comments || 0) > (((base.cartoons[u.n] || {})[u.p.k] || {}).comments || 0));
+  if (hidden.length) lines.push(`🗨️ <b>New comment${hidden.length > 1 ? "s" : ""} without text</b>: ` + hidden.map(u =>
+    `${num(u.n)} ${iconHtml(u.p)}` + (u.url && /^https:\/\//.test(u.url) ? ` <a href="${esc(u.url)}" target="_blank" rel="noopener noreferrer">read it ↗</a>` : "")).join(" · "));
   const posted = Object.entries(now.cartoons).filter(([, c]) => postedAt(c) && new Date(postedAt(c)).getTime() >= t(base));
   if (posted.length) lines.push(`🆕 Posted: ${posted.map(([n, c]) => `${num(n)} ${esc(c.title)}`).join(", ")}`);
   $("changes").innerHTML = lines.length ? lines.map(l => `<div class="chg">${l}</div>`).join("") : `<p class="note">Quiet: nothing changed in the last 24 hours.</p>`;
@@ -956,11 +960,32 @@ function commentHtml(c, withCartoon, reply) {
     <span class="muted">${ago(c.at)}${c.likes ? ` · 👍 ${fmt(c.likes)}` : ""}</span>${link}</div>
     <div class="cm-t">${esc(c.text)}</div>${thread}</div>`;
 }
+// comments a platform counts but whose text never reached the list (card #639: Instagram's API hides some, X replies
+// aren't read): [{n, p, missing, url}], so the page still says where they are instead of a "new comment" with nothing to find
+function unreadComments(snap = latest(), only) {
+  const out = [], got = (DATA && DATA.comments) || {};
+  for (const [n, c] of Object.entries(snap.cartoons)) {
+    if (only && +n !== only) continue;
+    for (const p of on()) {
+      const d = c[p.k] || {};
+      const have = (got[n] || []).filter(x => x.platform === p.k).reduce((a, x) => a + 1 + (x.thread || []).length, 0);
+      if ((d.comments || 0) > have) out.push({n: +n, p, missing: d.comments - have, url: d.url});
+    }
+  }
+  return out;
+}
+function unreadHtml(u, withCartoon) {
+  const title = withCartoon ? `<span class="cm-cartoon">${num(u.n)} ${esc((latest().cartoons[u.n] || {}).title || "")}</span>` : "";
+  const link = u.url && /^https:\/\//.test(u.url) ? `<a href="${esc(u.url)}" target="_blank" rel="noopener noreferrer">read it ↗</a>` : "";
+  return `<div class="cm cm-unread"><div class="cm-h">${iconHtml(u.p)}<b>${u.missing} comment${u.missing > 1 ? "s" : ""}</b>${title}${link}</div>
+    <div class="cm-t muted">${esc(u.p.label || u.p.k)} counts ${u.missing > 1 ? "these" : "this"} but doesn't share the text with the dashboard: open the post to read ${u.missing > 1 ? "them" : "it"}.</div></div>`;
+}
 function renderComments() {
-  const cs = commentList();
+  const cs = commentList(), un = unreadComments();
   const nr = cs.reduce((a, c) => a + (c.thread || []).length, 0);
-  $("commentCount").textContent = cs.length ? `${cs.length} comment${cs.length === 1 ? "" : "s"}${nr ? ` · ${nr} repl${nr === 1 ? "y" : "ies"}` : ""}` : "";
-  $("comments").innerHTML = cs.length ? cs.map(c => commentHtml(c, true)).join("")
+  const nu = un.reduce((a, u) => a + u.missing, 0);
+  $("commentCount").textContent = cs.length || nu ? `${cs.length} comment${cs.length === 1 ? "" : "s"}${nr ? ` · ${nr} repl${nr === 1 ? "y" : "ies"}` : ""}${nu ? ` · ${nu} without text` : ""}` : "";
+  $("comments").innerHTML = cs.length || nu ? cs.map(c => commentHtml(c, true)).join("") + un.map(u => unreadHtml(u, true)).join("")
     : `<p class="note">No comments yet on the selected platforms. (X replies aren't collected; Threads needs one more permission.)</p>`;
 }
 
@@ -1115,7 +1140,7 @@ function renderDetail() {
   withBadges("cDetail", withTotal("cDetail", ps.map(platBadge), totalBadge()));
   const line = (label, d, extra = "") => d ? `<div class="row"><span>${label}</span><span>${fmt(d.views)} views${extra}
       ${d.url && /^https:\/\//.test(d.url) ? ` · <a href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">open ↗</a>` : ""}</span></div>` : "";
-  const cms = commentList(n);
+  const cms = commentList(n), un = unreadComments(latest(), n);
   $("detailStats").innerHTML = `<p class="note">“${esc(c.caption)}”</p>` +
     PLAT.map(p => {
       const d = c[p.k]; if (!d) return posted(n, p.k) ? line(iconHtml(p), {views: 0}, ` <span class="muted">· posted, not read yet</span>`) : "";
@@ -1127,7 +1152,7 @@ function renderDetail() {
       return line(iconHtml(p), d, bits.length ? ` <span class="muted">· ${bits.join(" · ")}</span>` : "");
     }).join("") + (c.tiktok_recut ? line(`${iconHtml(PLAT[0])} <span class="muted">re-cut</span>`, c.tiktok_recut,   // card #532: punch-first re-cut, its own row
       c.tiktok_recut.completion_pct != null ? ` <span class="muted">· ${fmt(c.tiktok_recut.completion_pct, 1)}% watched to the end</span>` : "") : "")
-    + (cms.length ? `<h3 class="cm-head">Comments</h3>${cms.map(x => commentHtml(x, false)).join("")}` : "");
+    + (cms.length || un.length ? `<h3 class="cm-head">Comments</h3>${cms.map(x => commentHtml(x, false)).join("")}${un.map(u => unreadHtml(u, false)).join("")}` : "");
 }
 
 // ---- everything ---------------------------------------------------------------------
