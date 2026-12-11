@@ -758,6 +758,16 @@ function renderTrend() {
 
 // views per cartoon by age: each line starts when its cartoon was posted, so old and new cartoons compare fairly
 const AGE_LAST = 5;
+// time since posting, no decimals (card #674): minutes, then hours to the nearest 15 min, then days and whole hours
+function age(d) {
+  const m = Math.round(d * 1440);
+  if (m < 60) return `${m} min`;
+  const join = (...parts) => parts.filter(Boolean).join(" ");
+  const q = Math.round(m / 15) * 15;
+  if (q < 1440) return join(`${Math.floor(q / 60)} h`, q % 60 && `${q % 60} min`);
+  const h = Math.round(m / 60), days = Math.floor(h / 24);
+  return join(`${days} day${days > 1 ? "s" : ""}`, h % 24 && `${h % 24} h`);
+}
 const ageAll = () => { try { return localStorage.getItem("ink-age-all") === "1"; } catch (e) { return false; } };
 function renderAge() {
   const all = snaps(), o = base(), muted = css("--text-muted"), surface = css("--surface-1");
@@ -781,7 +791,6 @@ function renderAge() {
     ...lines.filter(([, d]) => d.length && d[0][0] > .1).map(([n, d]) => ({name: n, type: "line", data: [[0, 0], d[0]], silent: true,
       showSymbol: false, tooltip: {show: false}, ...look(n), lineStyle: {...look(n).lineStyle, type: "dashed", width: 1, opacity: .25}}))];
   const title = n => (latest().cartoons[n] || {}).title || "";
-  const age = d => d < 2 ? `${fmt(d * 24)} h` : `${fmt(d, 1)} days`;
   const ch = chart("cAge");
   let mouseY = 0;   // the hover box describes only the line nearest the pointer (user, 2026-11-01: one box, not a stack)
   // swap only our own listeners: a bare off("mousemove") also removes the one ECharts drags the zoom handles with
@@ -813,7 +822,7 @@ function renderAge() {
       const p = d.reduce((best, q) => Math.abs(q[0] - x) < Math.abs(best[0] - x) ? q : best);   // the reading nearest the pointer
       const c = all[p[2]].cartoons[n];
       const rows = on().map(pl => [pl, views(c, pl.k)]).filter(([, v]) => v).sort((a, b) => b[1] - a[1]);
-      return `<b>${num(n)} ${esc(title(n))}</b> · ${age(p[0])} after posting<br>` +
+      return `<b>${num(n)} ${esc(title(n))}</b> · <b>${age(p[0])}</b> after posting<br>` +
         `Total: <b>${fmt(p[1])}</b><br>` +   // the total first (user, 2026-11-01), then each platform
         rows.map(([pl, v]) => `${iconHtml(pl)} <b>${fmt(v)}</b>`).join("<br>");
     }).join("");
