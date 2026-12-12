@@ -97,15 +97,18 @@ a.hero img, .cartoon figure img { display: block; width: 100%; height: auto; bor
                                   background: var(--card); }
 a.hero { display: block; transition: transform .2s ease; }
 .hero-wrap { position: relative; }
-a.play { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 56px; height: 56px; border-radius: 50%;
-         display: flex; align-items: center; justify-content: center; padding-left: 4px; text-decoration: none;
-         font: 22px/1 var(--sans); color: #fff; background: rgba(20, 18, 15, .55); border: 2px solid rgba(255, 255, 255, .85);
-         backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); box-shadow: 0 6px 24px rgba(0, 0, 0, .3);
-         transition: transform .15s ease, background .15s ease; }
-a.play:hover { transform: translate(-50%, -50%) scale(1.08); background: #db8c1d; border-color: #fff; }   /* the logo's orange */
+/* ▶ docked right of the title pill baked into the image (card #686): a cream disc the pill's height with an orange
+   triangle; --x/--y/--d = left edge, centre and diameter in % of the image, per cartoon (Scripts/site_gallery.py dock) */
+a.play { position: absolute; left: var(--x, 86.11%); top: var(--y, 93.333%); transform: translateY(-50%); width: var(--d, 11.111%); aspect-ratio: 1;
+         display: flex; align-items: center; justify-content: center; border-radius: 50%; text-decoration: none;
+         color: #ec701c; background: #f8f5ef; border: 2px solid #da962c; box-shadow: 0 2px 10px rgba(0, 0, 0, .25);
+         transition: transform .15s ease, background .15s ease, color .15s ease; }
+a.play svg { width: 46%; height: 46%; margin-left: 8%; fill: currentColor; }
+a.play:hover, a.play:focus-visible { transform: translateY(-50%) scale(1.08); background: #ec701c; color: #fff; outline: none; }
 ul.thumbs li { position: relative; }
-ul.thumbs a.play.small { display: flex; color: #fff; font: 14px/1 var(--sans); }   /* the thumbnail link styles must not leak in */
-a.play.small { width: 36px; height: 36px; font-size: 14px; padding-left: 3px; border-width: 1.5px; top: 46%; }
+ul.thumbs a.play.small { display: flex; color: #ec701c; }   /* the thumbnail link styles must not leak in */
+ul.thumbs a.play.small:hover { color: #fff; }
+a.play.small { border-width: 1px; box-shadow: 0 1px 4px rgba(0, 0, 0, .25); }
 a.hero:hover { transform: translateY(-3px); }
 .no { display: inline-block; font: 700 12px/1 var(--sans); letter-spacing: .14em; text-transform: uppercase; color: var(--gold); }
 .hero-text h3 { font-size: 34px; line-height: 1.15; margin: 8px 0 10px; letter-spacing: -.01em; }
