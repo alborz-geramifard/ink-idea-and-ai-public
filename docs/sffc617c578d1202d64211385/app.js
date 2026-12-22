@@ -954,17 +954,14 @@ function renderWatch() {
 }
 
 // Watch time vs views / interactions (card #821): one numbered dot per cartoon, every number read Z hours after it was
-// posted, so old and new cartoons compare fairly. Both axes and Z are set in the card and remembered in this browser.
+// posted, so old and new cartoons compare fairly. X is always watch time; Y and Z are set in the card and remembered in this browser.
 const VS = {watch: {ic: "⏱", name: "Average watch time", of: c => avgWatch(watchParts(c)), show: v => fmt(v, 1) + " s"},
             views: {ic: "👁", name: "Views", of: cartoonViews, show: v => fmt(v)},
             inter: {ic: "👍", name: "Interactions", of: c => on().reduce((a, p) => a + inter(c[p.k]), 0), show: v => fmt(v)}};
 const vsSet = (() => {
-  const d = {x: "watch", y: "views", h: 24};
-  try { Object.assign(d, JSON.parse(localStorage.getItem("ink-vs") || "{}")); } catch (e) {}
-  if (!VS[d.x]) d.x = "watch";
-  if (!["views", "inter"].includes(d.y) || d.y === d.x) d.y = d.x === "views" ? "inter" : "views";
-  if (!(d.h >= 1)) d.h = 24;
-  return d;
+  let d = {};
+  try { d = JSON.parse(localStorage.getItem("ink-vs") || "{}") || {}; } catch (e) {}
+  return {y: d.y === "inter" ? "inter" : "views", h: d.h >= 1 ? d.h : 24};
 })();
 // cartoon n's numbers h hours after posting, straight between the two readings around it. null = not known: younger than
 // h ("new"), or tracking began later ("late")
@@ -990,7 +987,7 @@ function cartoonAt(n, h) {
   return {c};
 }
 function renderVs() {
-  const {x, y, h} = vsSet, X = VS[x], Y = VS[y], o = base(), now = latest().cartoons;
+  const {y, h} = vsSet, x = "watch", X = VS[x], Y = VS[y], o = base(), now = latest().cartoons;
   const skip = {new: 0, late: 0, watch: 0}, pts = [];
   for (const n of Object.keys(now)) {
     if (!postedAt(now[n])) continue;
@@ -1008,10 +1005,8 @@ function renderVs() {
     const rows = k === "watch" ? watchParts(c).map(w => [w.p, w.s]) : on().map(p => [p, views(c, p.k)]).filter(([, v]) => v);
     return rows.sort((a, b) => b[1] - a[1]).map(([p, v]) => `${iconHtml(p)} <b>${VS[k].show(v)}</b>`).join(" &nbsp;");
   };
-  // views on a doubling scale: most cartoons get a few hundred, a hit 10K, and a plain scale piles the rest on the floor
-  const isLog = k => k === "views" && pts.length && pts.every(q => (k === x ? q.vx : q.vy) > 0);
-  const axis = (A, k) => ({type: isLog(k) ? "log" : "value", logBase: 2, scale: k === "watch", axisTick: {show: false},
-    name: `${A.ic} ${A.name}${isLog(k) ? " (each line doubles)" : ""}`, nameLocation: "middle", nameTextStyle: {color: css("--text-secondary"), fontSize: 12},
+  const axis = (A, k) => ({type: "value", scale: k === "watch", axisTick: {show: false},
+    name: `${A.ic} ${A.name}`, nameLocation: "middle", nameTextStyle: {color: css("--text-secondary"), fontSize: 12},
     minInterval: k === "watch" ? 0 : 1, splitLine: {lineStyle: {color: css("--grid")}}});
   chart("cVs").setOption({
     ...o, legend: {show: false}, grid: {...o.grid, left: 30, top: 16, bottom: 30},
@@ -1019,7 +1014,7 @@ function renderVs() {
       const q = pts[d.dataIndex];
       return `<b>${num(q.n)} ${esc(now[q.n].title)}</b> ${formatTag(now[q.n].format)} · <b>${h} h</b> after posting` +
         [[y, q.vy], [x, q.vx]].map(([k, v]) => `<br>${VS[k].ic} ${VS[k].name} <b>${VS[k].show(v)}</b><br><span class="vs-part">${part(k, q.c)}</span>`).join(""); }},
-    xAxis: {...o.xAxis, ...axis(X, x), nameGap: 28, axisLabel: {...o.xAxis.axisLabel, formatter: v => x === "watch" ? v + " s" : fmt(v)}},
+    xAxis: {...o.xAxis, ...axis(X, x), nameGap: 28, axisLabel: {...o.xAxis.axisLabel, formatter: v => v + " s"}},
     yAxis: {...o.yAxis, ...axis(Y, y), nameGap: 44},
     series: [{type: "scatter", symbol: "circle", symbolSize: 20,
       data: pts.map(q => ({value: [q.vx, q.vy], itemStyle: {color: css(FORMAT_TAGS[now[q.n].format] ? "--" + now[q.n].format : "--s6")}})),
@@ -1281,15 +1276,12 @@ const perfSort = sortPref("ink-perf-sort", "eng"), watchSort = sortPref("ink-wat
 });
 
 { const box = $("vsTools"), inp = $("vsHours");
-  const sync = () => box.querySelectorAll("[data-ax]").forEach(b => b.setAttribute("aria-pressed", String(vsSet[b.dataset.ax] === b.dataset.v)));
+  const sync = () => box.querySelectorAll("[data-ax]").forEach(b => b.setAttribute("aria-pressed", String(vsSet.y === b.dataset.v)));
   const save = () => { try { localStorage.setItem("ink-vs", JSON.stringify(vsSet)); } catch (e) {} sync(); renderVs(); };
   inp.value = vsSet.h; sync();
   box.onclick = e => {
     const b = e.target.closest("[data-ax]"); if (!b) return;
-    vsSet[b.dataset.ax] = b.dataset.v;
-    if (vsSet.x === vsSet.y) {   // never the same thing on both axes: the other one moves over
-      if (b.dataset.ax === "x") vsSet.y = vsSet.x === "views" ? "inter" : "views"; else vsSet.x = "watch";
-    }
+    vsSet.y = b.dataset.v;
     save();
   };
   inp.oninput = () => { const v = Math.round(+inp.value); if (v >= 1) { vsSet.h = v; if (DATA) save(); } };
