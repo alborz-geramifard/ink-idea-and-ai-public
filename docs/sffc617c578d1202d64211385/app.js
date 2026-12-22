@@ -961,168 +961,146 @@ function renderWatch() {
   }, true);
 }
 
-// Watch time vs views / interactions (card #821): one numbered dot per cartoon, every number read Z hours after it was
-// posted, so old and new cartoons compare fairly. X is always watch time; Y and Z are set in the card and remembered in this browser.
-const VS = {watch: {ic: "⏱", name: "Average watch time", of: c => avgWatch(watchParts(c)), show: v => fmt(v, 1) + " s"},
-            views: {ic: "👁", name: "Views", of: cartoonViews, show: v => fmt(v)},
-            inter: {ic: "👍", name: "Interactions", of: c => on().reduce((a, p) => a + inter(c[p.k]), 0), show: v => fmt(v)}};
+// Any number against any other (cards #821, #824): one numbered dot per cartoon, both read h hours after it was posted, so
+// old and new cartoons compare fairly. X, Y and h are set in the card and remembered in this browser.
+const VS = {views: {name: "Views", of: cartoonViews},
+            watch: {name: "Average watch time", of: c => avgWatch(watchParts(c)), show: v => fmt(v, 1) + " s"},
+            inter: {name: "Interactions", of: c => on().reduce((a, p) => a + inter(c[p.k]), 0)},
+            ...Object.fromEntries(ENG.filter(([k]) => k !== "new_followers").map(([k, name]) => [k, {name, of: c => eng(c, k)}])),
+            followers: {name: "New followers", of: c => c.fol}};
 const vsSet = (() => {
   let d = {};
   try { d = JSON.parse(localStorage.getItem("ink-vs") || "{}") || {}; } catch (e) {}
-  return {y: d.y === "inter" ? "inter" : "views", h: d.h >= 1 ? d.h : 24};
+  const x = VS[d.x] ? d.x : "watch", y = VS[d.y] && d.y !== x ? d.y : x === "views" ? "watch" : "views";
+  return {x, y, h: d.h >= 1 ? d.h : 24};
 })();
-// cartoon n's numbers h hours after posting, straight between the two readings around it. null = not known: younger than
-// h ("new"), or tracking began later ("late")
-function cartoonAt(n, h) {
+const COUNTS = ["views", "likes", "comments", "shares", "saves"];
+// how fast a count grows at these readings [[hours, count], ...]: the power p of the curve count = a * hours^p through
+// them, 0 (stopped) to 1 (steady), so an estimate can only go up with time. null = can't tell
+function growth(pts) {
+  const q = pts.filter(([a, v]) => a > 0 && v > 0).map(([a, v]) => [Math.log(a), Math.log(v)]), n = q.length;
+  if (n < 2) return null;
+  const mx = q.reduce((a, p) => a + p[0], 0) / n, my = q.reduce((a, p) => a + p[1], 0) / n;
+  const d = q.reduce((a, p) => a + (p[0] - mx) ** 2, 0);
+  return d > 1e-3 ? Math.min(1, Math.max(0, q.reduce((a, p) => a + (p[0] - mx) * (p[1] - my), 0) / d)) : null;
+}
+// a cartoon's numbers h hours after posting, from its readings pts = [[hours, cartoon], ...], oldest first. Between two
+// readings: straight. Outside them: the cartoon's own growth curve per platform, fitted on its views. The rules were
+// tested by hiding known readings (card #824): before the first reading at least h^.25; past the last one half the
+// curve's power, since growth slows, and at most 4x its age (null beyond that). A platform's average watch time hardly
+// moves, so where it is missing the nearest known one stands in (= total watch time grows along with the views).
+function cartoonAt(pts, h) {
+  const last = pts.length - 1;
+  if (last < 0 || h > 4 * pts[last][0]) return null;
+  let j = pts.findIndex(p => p[0] >= h);
+  const past = j < 0, early = j === 0 && pts[0][0] - h > 1, c = {est: past || early};
+  if (past) j = last;
+  const [hb, b] = pts[j], [ha, a] = past || j === 0 ? pts[j] : pts[j - 1], f = hb > ha ? (h - ha) / (hb - ha) : 1;
+  for (const {k} of PLAT) {
+    const u = a[k] || {}, v = b[k] || {}, d = c[k] = {};
+    let by = 1;
+    if (c.est) {
+      const near = pts.filter(p => past ? p[0] >= hb / 3 : p[0] <= hb * 4).map(p => [p[0], views(p[1], k)]), g = growth(near);
+      by = (h / hb) ** (past ? (g ?? 0) / 2 : Math.max(.25, g ?? .5));
+    }
+    for (const m of COUNTS) d[m] = Math.round(c.est ? (v[m] || 0) * by : (u[m] || 0) + Math.max(0, (v[m] || 0) - (u[m] || 0)) * f);
+    const wu = watch(a, k), wv = watch(b, k);
+    d.avg_watch_s = wu != null && wv != null ? wu + (wv - wu) * f : wu ?? wv;
+    if (d.avg_watch_s == null) {
+      const known = pts.filter(p => watch(p[1], k) != null).sort((p, q) => Math.abs(p[0] - h) - Math.abs(q[0] - h))[0];
+      if (known) { d.avg_watch_s = watch(known[1], k); d.wEst = true; }
+    }
+  }
+  return c;
+}
+function readings(n) {   // fine steps for the first 48 h (DATA.early), then the snapshots
   const at = new Date(postedAt(latest().cartoons[n])).getTime();
-  const pts = (DATA.early || []).filter(s => s.cartoons[n]).map(s => [s.cartoons[n].h, s.cartoons[n]]);   // fine steps, first 48 h
+  const pts = (DATA.early || []).filter(s => s.cartoons[n]).map(s => [s.cartoons[n].h, s.cartoons[n]]);
   const end = pts.length ? pts[pts.length - 1][0] : -1;
-  for (const s of snaps()) {
-    const a = (t(s) - at) / 36e5;
-    if (s.cartoons[n] && a >= 0 && a > end) pts.push([a, s.cartoons[n]]);
-  }
-  const j = pts.findIndex(p => p[0] >= h);
-  if (j < 0) return {why: "new"};
-  if (j === 0 && pts[0][0] - h > 1) return {why: "late"};
-  const [hb, b] = pts[j], [ha, a] = pts[Math.max(0, j - 1)], f = hb > ha ? (h - ha) / (hb - ha) : 1;
-  const c = {};
-  for (const p of PLAT) {
-    const u = a[p.k] || {}, v = b[p.k] || {}, d = c[p.k] = {};
-    for (const k of ["views", "likes", "comments", "shares", "saves"]) d[k] = Math.round((u[k] || 0) + ((v[k] || 0) - (u[k] || 0)) * f);
-    const wu = watch(a, p.k), wv = watch(b, p.k);
-    d.avg_watch_s = wu != null && wv != null ? wu + (wv - wu) * f : f < .5 ? wu : wv;   // only one reading has it: the nearer one decides
-  }
-  return {c};
+  for (const s of snaps()) { const a = (t(s) - at) / 36e5; if (s.cartoons[n] && a >= 0 && a > end) pts.push([a, s.cartoons[n]]); }
+  return pts;
 }
-// ---- how the numbers move together (card #824) ----
-const median = a => { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return !s.length ? null : s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
-// Spearman's rank correlation, −1 to 1: compares the order of the cartoons, so one 10K hit can't make or break it
-function rankCorr(a, b) {
-  const n = a.length; if (n < 3) return null;
-  const rank = v => { const s = [...v].sort((x, y) => x - y); return v.map(x => (s.indexOf(x) + s.lastIndexOf(x)) / 2); };
-  const ra = rank(a), rb = rank(b), m = (n - 1) / 2;
-  let ab = 0, aa = 0, bb = 0;
-  for (let i = 0; i < n; i++) { const x = ra[i] - m, y = rb[i] - m; ab += x * y; aa += x * x; bb += y * y; }
-  return aa && bb ? ab / Math.sqrt(aa * bb) : null;
+// new followers cartoon n brought by h hours after posting on the selected platforms (stats.followed); null = posted before
+// tracking began
+function followersAt(n, h) {
+  const f = (DATA.followed || {})[n];
+  if (!f) return null;
+  return on().reduce((a, p) => a + ((f[p.k === "instagram_reel" ? "instagram" : p.k] || []).filter(([at]) => at <= h).pop() || [0, 0])[1], 0);
 }
-const typ = v => fmt(v, v < 10 ? 1 : 0);   // a median of 2.5 likes isn't 3
-const VS_MIN = 12;   // fewer cartoons than this say nothing
-// in words; "no clear link" when chance alone gives that much one time in twenty (|r| < ~2 / sqrt(n - 1))
-function linkWord(r, n) {
-  if (r == null || n < VS_MIN) return "too few";
-  const a = Math.abs(r);
-  if (a < 2 / Math.sqrt(n - 1)) return "no clear link";
-  return (a >= .6 ? "strong" : a >= .4 ? "clear" : "weak") + (r < 0 ? " opposite" : "") + " link";
+// is number k of this cartoon an estimate? Watch time: when most of the views behind it have an estimated average
+function isEst(c, k) {
+  if (c.est || k !== "watch") return c.est;
+  const w = watchParts(c), sum = a => a.reduce((x, y) => x + y.v, 0);
+  return sum(w.filter(x => c[x.p.k].wEst)) > sum(w) / 2;
 }
-// the cartoons in three equal groups by x (low, middle, high), each with its typical (median) x and y: the trend line
-function vsThirds(pts) {
-  const s = [...pts].sort((a, b) => a.vx - b.vx), n = s.length;
-  return n < VS_MIN ? [] : [0, 1, 2].map(i => { const g = s.slice(Math.round(n * i / 3), Math.round(n * (i + 1) / 3));
-    return {x: median(g.map(q => q.vx)), y: median(g.map(q => q.vy)), lo: g[0].vx, hi: g[g.length - 1].vx, n: g.length}; });
+const quantile = (a, f) => { const s = [...a].sort((x, y) => x - y), i = (s.length - 1) * f, j = Math.floor(i); return s[j] + ((s[j + 1] ?? s[j]) - s[j]) * (i - j); };
+// where a linear axis ends so that a hit or two doesn't press every other cartoon onto the floor: {max, step}. Values
+// above max are pinned to the edge with their real number. Far out = 2x the middle half's height above it
+function vsTop(vals) {
+  const q1 = quantile(vals, .25), q3 = quantile(vals, .75), rest = vals.filter(v => v <= q3 + 2 * (q3 - q1));
+  const few = vals.length >= 12 && vals.length - rest.length <= vals.length * .15;   // more than that isn't a few exceptions
+  const top = Math.max(1, ...(few ? rest : vals)), p = 10 ** Math.floor(Math.log10(top / 5));
+  const step = Math.max(1, [1, 2, 5, 10].map(k => k * p).find(k => k >= top / 5));
+  return {max: Math.ceil(top * 1.03 / step) * step, step};   // 3% of air, so the highest dot isn't mistaken for a pinned one
+}
+// the straight line through the dots [[x, y], ...] and how closely they follow it: r, -1 to 1 (Pearson). null = no line
+function fitLine(q) {
+  const n = q.length; if (n < 3) return null;
+  const mx = q.reduce((a, p) => a + p[0], 0) / n, my = q.reduce((a, p) => a + p[1], 0) / n;
+  let xy = 0, xx = 0, yy = 0;
+  for (const [x, y] of q) { xy += (x - mx) * (y - my); xx += (x - mx) ** 2; yy += (y - my) ** 2; }
+  return xx && yy ? {r: xy / Math.sqrt(xx * yy), at: x => my + xy / xx * (x - mx), inv: y => mx + (y - my) * xx / xy} : null;
 }
 function renderVs() {
-  const {y, h} = vsSet, x = "watch", X = VS[x], Y = VS[y], o = base(), now = latest().cartoons;
-  const skip = {new: 0, late: 0, watch: 0}, pts = [];
+  const {x, y, h} = vsSet, X = VS[x], Y = VS[y], o = base(), now = latest().cartoons, pts = [];
+  let young = 0, unknown = 0;
   for (const n of Object.keys(now)) {
     if (!postedAt(now[n])) continue;
-    const {c, why} = cartoonAt(n, h);
-    if (!c) { skip[why]++; continue; }
+    const c = cartoonAt(readings(n), h);
+    if (!c) { young++; continue; }
+    c.fol = followersAt(n, h);
     const vx = X.of(c), vy = Y.of(c);
-    if (vx == null) { skip.watch++; continue; }
-    pts.push({n, c, vx, vy});
+    if ((x === "followers" || y === "followers") && c.fol == null) unknown++;
+    if (vx != null && vy != null) pts.push({n, vx, vy, ex: isEst(c, x), ey: isEst(c, y)});
   }
-  $("vsTitle").textContent = `${X.name} vs ${Y.name.toLowerCase()}`;
-  $("vsCount").textContent = [`${pts.length} cartoon${pts.length === 1 ? "" : "s"}`, skip.new && `${skip.new} not ${h} h old yet`,
-    skip.late && `${skip.late} tracked too late`, skip.watch && `${skip.watch} without watch time at ${h} h`].filter(Boolean).join(" · ");
-  const part = (k, c) => {   // what the hover box lists under a number
-    if (k === "inter") return ENG.filter(([e]) => e !== "new_followers").map(([e, , ic]) => `${ic} <b>${fmt(eng(c, e))}</b>`).join(" &nbsp;");
-    const rows = k === "watch" ? watchParts(c).map(w => [w.p, w.s]) : on().map(p => [p, views(c, p.k)]).filter(([, v]) => v);
-    return rows.sort((a, b) => b[1] - a[1]).map(([p, v]) => `${iconHtml(p)} <b>${VS[k].show(v)}</b>`).join(" &nbsp;");
-  };
-  // the trend line runs through the thirds' typical cartoons; how far off it a cartoon is counts in doublings
-  const thirds = vsThirds(pts);
-  const expected = v => {   // the trend line's height at v, level beyond its ends
-    const [a, b, c] = thirds;
-    if (v <= a.x) return a.y;
-    if (v >= c.x) return c.y;
-    const [p, q] = v <= b.x ? [a, b] : [b, c];
-    return q.x > p.x ? p.y + (q.y - p.y) * (v - p.x) / (q.x - p.x) : q.y;
-  };
-  const lg = v => Math.log2(Math.max(v, .5));   // no log of 0: it counts as half of 1
-  // the cartoons farthest from the trend, at least 2x off: named on the plot and under it
-  const off = thirds.length ? pts.map(q => ({...q, d: lg(q.vy) - lg(expected(q.vx))})).sort((a, b) => b.d - a.d) : [];
-  const over = off.filter(q => q.d >= 1).slice(0, 3), under = off.filter(q => q.d <= -1).slice(-3).reverse();
-  const named = [...over, ...under];
-  const xs = pts.map(q => q.vx), x0 = Math.min(...xs), x1 = Math.max(...xs);
-  const rightEdge = q => q.vx > x0 + (x1 - x0) * .75;   // its name goes on the left, or it is cut off
-  renderVsText(pts, thirds, over, under);
-  const axis = (A, k) => ({type: "value", scale: k === "watch", axisTick: {show: false},
-    name: `${A.ic} ${A.name}`, nameLocation: "middle", nameTextStyle: {color: css("--text-secondary"), fontSize: 12},
-    minInterval: k === "watch" ? 0 : 1, splitLine: {lineStyle: {color: css("--grid")}}});
+  const est = pts.filter(q => q.ex || q.ey).length;
+  $("vsCount").textContent = [`${pts.length} cartoon${pts.length === 1 ? "" : "s"}`, est && `○ ${est} estimated`, young && `${young} too new`, unknown && `${unknown} posted before tracking`].filter(Boolean).join(" · ");
+  const top = vals => vals.length ? vsTop(vals) : {max: 1, step: 1};
+  const tx = top(pts.map(q => q.vx)), ty = top(pts.map(q => q.vy));
+  // the line and its % come from the dots as drawn, hits at the edge, so they match what you see and one hit can't make them
+  const dots = pts.map(q => [Math.min(q.vx, tx.max), Math.min(q.vy, ty.max)]), fit = fitLine(dots), edge = pts.filter(q => q.vx > tx.max || q.vy > ty.max);
+  let line = [];
+  if (fit) {   // from the first dot to the last, cut where it would leave the plot at the bottom or top
+    line = [Math.min(...dots.map(d => d[0])), Math.max(...dots.map(d => d[0]))].map(v => {
+      const w = fit.at(v); return w < 0 ? [fit.inv(0), 0] : w > ty.max ? [fit.inv(ty.max), ty.max] : [v, w]; });
+  }
+  const show = (A, v, e) => (e ? "≈ " : "") + (A.show || fmt)(v), ink = css("--num"), paper = css("--surface-1");
+  // off both axes = the same corner: side by side there, or only the last one shows
+  const corner = pts.filter(q => q.vx > tx.max && q.vy > ty.max), aside = q => [-74 * Math.max(0, corner.indexOf(q)), 0];
+  const axis = (A, end) => ({type: "value", min: 0, max: end.max, interval: end.step, axisTick: {show: false},
+    name: A.name, nameTextStyle: {color: css("--text-secondary"), fontSize: 12}, splitLine: {lineStyle: {color: css("--grid")}}});
+  const label = k => k === "watch" ? v => fmt(v, 1) + " s" : v => fmt(v);
   chart("cVs").setOption({
-    ...o, legend: {show: false}, grid: {...o.grid, top: 36, bottom: 30},
-    tooltip: {...o.tooltip, trigger: "item", confine: true, extraCssText: "max-width:min(420px,90vw);white-space:normal", formatter: d => {
-      const q = pts[d.dataIndex];
-      return `<b>${num(q.n)} ${esc(now[q.n].title)}</b> ${formatTag(now[q.n].format)} · <b>${h} h</b> after posting` +
-        [[y, q.vy], [x, q.vx]].map(([k, v]) => `<br>${VS[k].ic} ${VS[k].name} <b>${VS[k].show(v)}</b><br><span class="vs-part">${part(k, q.c)}</span>`).join(""); }},
-    xAxis: {...o.xAxis, ...axis(X, x), nameGap: 28, axisLabel: {...o.xAxis.axisLabel, formatter: v => v + " s"}},
+    ...o, legend: {show: false}, grid: {...o.grid, top: 44, right: 56, bottom: 30},
+    tooltip: {...o.tooltip, trigger: "item", confine: true, formatter: d => { const q = pts[d.dataIndex];
+      return `<b>${num(q.n)} ${esc(now[q.n].title)}</b><br>${Y.name} <b>${show(Y, q.vy, q.ey)}</b><br>${X.name} <b>${show(X, q.vx, q.ex)}</b>`; }},
+    xAxis: {...o.xAxis, ...axis(X, tx), nameLocation: "middle", nameGap: 28, axisLabel: {...o.xAxis.axisLabel, formatter: label(x)}},
     // the Y name lies flat above the axis: turned sideways it was cut off whenever the tick numbers were short (card #825)
-    yAxis: {...o.yAxis, ...axis(Y, y), nameLocation: "end", nameGap: 14, nameTextStyle: {color: css("--text-secondary"), fontSize: 12, align: "left"}},
+    yAxis: {...o.yAxis, ...axis(Y, ty), nameLocation: "end", nameGap: 18, axisLabel: {...o.yAxis.axisLabel, formatter: label(y)},
+            nameTextStyle: {color: css("--text-secondary"), fontSize: 12, align: "left"}},
     series: [{type: "scatter", symbol: "circle", symbolSize: 20, z: 3,
-      data: pts.map(q => ({value: [q.vx, q.vy], itemStyle: {color: css(FORMAT_TAGS[now[q.n].format] ? "--" + now[q.n].format : "--s6")}})),
-      itemStyle: {opacity: .85, borderColor: css("--surface-1"), borderWidth: 1},
-      label: {show: true, color: css("--surface-1"), fontSize: 10, fontWeight: 700, formatter: d => pts[d.dataIndex].n},
-      emphasis: {scale: 1.35, itemStyle: {opacity: 1}}},
-    {type: "line", silent: true, z: 4, symbol: "circle", symbolSize: 9, data: thirds.map(g => [g.x, g.y]),   // the trend
-      lineStyle: {color: css("--accent"), width: 3}, itemStyle: {color: css("--accent"), borderColor: css("--surface-1"), borderWidth: 2},
-      label: {show: true, position: "top", distance: 9, color: css("--text-primary"), fontSize: 12, fontWeight: 700,
-              backgroundColor: css("--surface-1"), borderColor: css("--accent"), borderWidth: 1, borderRadius: 6, padding: [3, 6],
-              formatter: d => `typical ${typ(thirds[d.dataIndex].y)}`}},
-    {type: "scatter", silent: true, z: 2, symbolSize: 20, itemStyle: {color: "transparent"},   // names of the standouts
-      data: named.map(q => ({value: [q.vx, q.vy], label: {position: rightEdge(q) ? "left" : "right"}})), labelLayout: {hideOverlap: true},
-      label: {show: true, distance: 3, color: css("--text-secondary"), fontSize: 11, formatter: d => now[named[d.dataIndex].n].title}}],
+      data: pts.map((q, i) => { const e = q.ex || q.ey;   // hollow = estimated
+        return {value: dots[i], symbolOffset: aside(q), itemStyle: e ? {color: paper, borderColor: ink, borderWidth: 1.5} : {color: ink, borderColor: paper, borderWidth: 1}, label: {color: e ? css("--text-primary") : "#fff"}}; }),
+      itemStyle: {opacity: .9}, label: {show: true, fontSize: 10, fontWeight: 700, formatter: d => pts[d.dataIndex].n}, emphasis: {scale: 1.35}},
+    {type: "scatter", silent: true, z: 5, symbolSize: 20, itemStyle: {color: "transparent"}, labelLayout: {hideOverlap: true}, data: edge.map(q => ({value: dots[pts.indexOf(q)], symbolOffset: aside(q)})),   // the pinned ones' real numbers
+      label: {show: true, position: "bottom", distance: 1, color: css("--text-secondary"), fontSize: 10, formatter: d => { const q = edge[d.dataIndex];
+        return [q.vy > ty.max && `↑ ${show(Y, q.vy)}`, q.vx > tx.max && `→ ${show(X, q.vx)}`].filter(Boolean).join(" "); }}},
+    {type: "line", silent: true, z: 4, symbol: "none", data: line, lineStyle: {color: css("--accent"), width: 3},
+      endLabel: {show: true, distance: 8, formatter: fit ? `${Math.round(fit.r * 100)}%`.replace("-", "−") : "", color: css("--text-primary"), fontSize: 20, fontWeight: 700,
+                 textBorderColor: paper, textBorderWidth: 4}}],
     graphic: pts.length ? [] : [{type: "text", left: "center", top: "middle",
       style: {text: `No numbers at ${h} h on the selected platforms.`, fill: css("--text-muted"), fontSize: 13}}],
   }, true);
-}
-// Around the plot: how strongly each pair moves together, and what that means. All worked out from the same numbers.
-function renderVsText(pts, thirds, over, under) {
-  const {y, h} = vsSet, x = "watch", now = latest().cartoons, n = pts.length, word = {watch: "watch time", views: "views", inter: "interactions"};
-  const corr = (ps, a, b) => { const q = ps.map(p => [VS[a].of(p.c), VS[b].of(p.c)]).filter(v => v[0] != null && v[1] != null);
-    return {n: q.length, r: rankCorr(q.map(v => v[0]), q.map(v => v[1]))}; };
-  const sc = r => r == null ? "–" : (r < 0 ? "−" : "+") + Math.abs(r).toFixed(2);
-  const all = Object.keys(now).filter(k => postedAt(now[k])).map(k => ({n: k, c: cartoonAt(k, h).c})).filter(q => q.c);
-  const ps = all.filter(q => VS.watch.of(q.c) != null);   // the same cartoons in all three pairs, so they compare fairly
-  const pairs = [["watch", "views"], ["watch", "inter"], ["views", "inter"]].map(([a, b]) => ({a, b, ...corr(ps, a, b)}));
-  // the two pairs with watch time switch the plot; views vs interactions is only a score (X is always watch time, card #821)
-  $("vsPairs").innerHTML = pairs.map(q => { const btn = q.a === x, tag = btn ? "button" : "div";
-    return `<${tag} class="vs-pair"${btn ? ` type="button" data-y="${q.b}" aria-pressed="${q.b === y}" title="Show this pair on the plot"` : ""}>` +
-      `<span>${VS[q.a].ic} ${VS[q.a].name} ↔ ${VS[q.b].ic} ${word[q.b]}</span><b>${sc(q.r)}</b><span class="vs-bar"><i style="width:${Math.round(Math.abs(q.r || 0) * 100)}%"></i></span><em>${linkWord(q.r, q.n)}</em></${tag}>`; }).join("");
-  const me = {n, r: rankCorr(pts.map(q => q.vx), pts.map(q => q.vy))}, link = linkWord(me.r, n), real = / link$/.test(link) && link !== "no clear link";
-  const out = [];
-  if (thirds.length) {
-    const [a, , c] = thirds, ratio = a.y > 0 ? c.y / a.y : null, show = VS[x].show;
-    out.push([real ? me.r > 0 ? `More ${word[x]}, more ${word[y]}` : `More ${word[x]}, fewer ${word[y]}` : `${VS[x].name} doesn't tell you the ${word[y]}`,
-      `The top third (${show(c.lo)} and up) typically gets <b>${typ(c.y)}</b> ${word[y]}; the bottom third (up to ${show(a.hi)}) gets <b>${typ(a.y)}</b>` +
-      (ratio >= 1.15 ? `: <b>${ratio >= 10 ? Math.round(ratio) : +ratio.toFixed(1)}×</b> as many.` : ".")]);
-  } else out.push(["Too few cartoons", `${n} here; at least ${VS_MIN} are needed to see a pattern.`]);
-  // the same pair inside each platform: a link that is only there in the mix comes from the mix
-  const val = (k, c, p) => k === "watch" ? watch(c, p.k) : k === "views" ? views(c, p.k) : inter(c[p.k]);
-  const per = on().map(p => { const q = all.filter(o => views(o.c, p.k) > 0).map(o => [val(x, o.c, p), val(y, o.c, p)]).filter(v => v[0] != null);
-    return {p, n: q.length, r: rankCorr(q.map(v => v[0]), q.map(v => v[1]))}; }).filter(q => q.n >= VS_MIN && q.r != null).sort((a, b) => b.r - a.r);
-  if (per.length) out.push(["Platform by platform", per.map(q => `<span class="vs-pf" title="${q.n} cartoons">${iconHtml(q.p)} <b>${sc(q.r)}</b> ${linkWord(q.r, q.n)}</span>`).join("") ]);
-  // does watch time bring interactions by itself, or only through the views? (partial correlation)
-  const [wv, wi, vi] = pairs.map(q => q.r);
-  if (ps.length >= VS_MIN && [wv, wi, vi].every(r => r != null && Math.abs(r) < 1) && linkWord(wi, ps.length) !== "no clear link" && wi > 0) {
-    const own = (wi - wv * vi) / Math.sqrt((1 - wv * wv) * (1 - vi * vi)), none = linkWord(own, ps.length - 1) === "no clear link";
-    out.push(["Where the interactions come from", none
-      ? `Mostly from views. Among cartoons with similar views, longer watching adds little (${sc(own)}).`
-      : `Not only from views: among cartoons with similar views, the longer-watched ones still ${own > 0 ? "get more" : "get fewer"} (${sc(own)}).`]);
-  }
-  const list = a => a.map(q => `${num(q.n)} ${esc(now[q.n].title)} <span class="muted">${fmt(q.vy)}</span>`).join(", ");
-  if (over.length || under.length) out.push(["Off the trend", [over.length && `▲ Far more ${word[y]} than their ${word[x]} suggest${x === "watch" ? "s" : ""}: ${list(over)}`,
-    under.length && `▼ Far fewer: ${list(under)}`].filter(Boolean).join("<br>")]);
-  $("vsIns").innerHTML = out.map(([t, b]) => `<div><h3>${t}</h3><p>${b}</p></div>`).join("");
 }
 
 // ---- comments --------------------------------------------------------------------
@@ -1374,17 +1352,15 @@ const perfSort = sortPref("ink-perf-sort", "eng"), watchSort = sortPref("ink-wat
   bs.forEach(b => b.onclick = () => { try { localStorage.setItem(store, b.dataset.sort); } catch (e) {} sync(); render(); });
 });
 
-{ const box = $("vsTools"), inp = $("vsHours");
-  const sync = () => box.querySelectorAll("[data-ax]").forEach(b => b.setAttribute("aria-pressed", String(vsSet.y === b.dataset.v)));
-  const save = () => { try { localStorage.setItem("ink-vs", JSON.stringify(vsSet)); } catch (e) {} sync(); renderVs(); };
+{ const inp = $("vsHours"), sel = {x: $("vsX"), y: $("vsY")};
+  const sync = () => { for (const a of ["x", "y"]) sel[a].value = vsSet[a]; };
+  const save = () => { try { localStorage.setItem("ink-vs", JSON.stringify(vsSet)); } catch (e) {} sync(); if (DATA) renderVs(); };
+  for (const [a, b] of [["x", "y"], ["y", "x"]]) {
+    sel[a].innerHTML = Object.entries(VS).map(([k, v]) => `<option value="${k}">${v.name}</option>`).join("");
+    sel[a].onchange = () => { if (sel[a].value === vsSet[b]) vsSet[b] = vsSet[a]; vsSet[a] = sel[a].value; save(); };   // the same on both: they swap
+  }
   inp.value = vsSet.h; sync();
-  box.onclick = e => {
-    const b = e.target.closest("[data-ax]"); if (!b) return;
-    vsSet.y = b.dataset.v;
-    save();
-  };
-  $("vsPairs").onclick = e => { const b = e.target.closest("[data-y]"); if (b) { vsSet.y = b.dataset.y; save(); } };
-  inp.oninput = () => { const v = Math.round(+inp.value); if (v >= 1) { vsSet.h = v; if (DATA) save(); } };
+  inp.oninput = () => { const v = Math.round(+inp.value); if (v >= 1) { vsSet.h = v; save(); } };
   inp.onblur = () => { inp.value = vsSet.h; }; }
 
 { const b = $("ageAll");

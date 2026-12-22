@@ -14,7 +14,7 @@
 <!-- card #614: open the data Worker's connection while the page loads (saves the TLS handshake on the first request) -->
 <link rel="preconnect" href="https://ink-analytics.inkideaandai.workers.dev" crossorigin>
 <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
-<link rel="stylesheet" href="dash.css?v=3f2d120e80">
+<link rel="stylesheet" href="dash.css?v=de35df1993">
 </head>
 <body>
 <!-- Sign in: the page holds no data; data.json is AES-256-GCM, key = PBKDF2(username + password) -->
@@ -82,18 +82,13 @@
       <div class="chart short" id="cWatch"></div>
     </article>
 
-    <!-- card #821: watch time vs views / interactions, every cartoon read Z hours after posting -->
+    <!-- cards #821, #824: any number against any other, every cartoon read h hours after posting -->
     <article class="card wide">
-      <div class="card-h"><h2 id="vsTitle">Average watch time vs views</h2><span class="note" id="vsCount"></span>
-        <div class="vs-tools" id="vsTools">
-          <span class="vs-ax" role="group" aria-label="Vertical axis"><span class="note">Y</span><button type="button" class="chip" data-ax="y" data-v="views" aria-pressed="false" title="Views on the vertical axis">👁 Views</button><button type="button" class="chip" data-ax="y" data-v="inter" aria-pressed="false" title="Likes, comments, shares and saves on the vertical axis">👍 Interactions</button></span>
-          <label class="note vs-ax" title="Every number is read this many hours after the cartoon was posted">at <input type="number" id="vsHours" min="1" step="1" value="24" inputmode="numeric"> h after posting</label>
-        </div></div>
-      <div class="vs-pairs" id="vsPairs" role="group" aria-label="How strongly each pair moves together"></div>
+      <div class="card-h"><h2>Correlation</h2>
+        <span class="vs-tools"><select id="vsY" aria-label="Vertical axis"></select> vs <select id="vsX" aria-label="Horizontal axis"></select>
+          <label>at <input type="number" id="vsHours" min="1" step="1" value="24" inputmode="numeric"> h after posting</label></span>
+        <span class="note" id="vsCount" title="Hollow dots: the reading at that hour is missing, so it is estimated from the cartoon's other readings"></span></div>
       <div class="chart" id="cVs"></div>
-      <p class="note vs-key"><span><i style="background:var(--living)"></i>Living</span><span><i style="background:var(--panning)"></i>Panning</span><span><i style="background:var(--drawing)"></i>Drawing</span><span><i class="ln"></i>Trend: the typical cartoon in the low, middle and high third</span></p>
-      <div class="vs-ins" id="vsIns"></div>
-      <p class="note">Scores run from −1 to +1: +1 = the same order in both, 0 = no link. A link isn't proof of cause: platforms also show well-watched videos to more people.</p>
     </article>
 
     <article class="card wide">
@@ -164,6 +159,6 @@
 
 <!-- defer (card #614): both download alongside the page and still run in this order -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/echarts/5.5.0/echarts.min.js" defer></script>
-<script src="app.js?v=a644b4abf3" defer></script>
+<script src="app.js?v=3daeef83dd" defer></script>
 </body>
 </html>

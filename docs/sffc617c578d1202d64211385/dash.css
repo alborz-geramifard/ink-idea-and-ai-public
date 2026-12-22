@@ -254,28 +254,10 @@ a.icon.sitelink:hover { color: var(--text-primary); border-color: var(--accent);
 .posts-toggle[aria-pressed="false"] { opacity: .45; text-decoration: line-through; }
 .posts-toggle + .total-toggle { margin-left: 6px; }
 .perf-sort .chip { cursor: pointer; }
-/* watch time vs views / interactions (card #821) */
-.vs-tools { display: flex; flex-wrap: wrap; gap: 8px 18px; flex-basis: 100%; }
-.vs-ax { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.vs-tools .chip { cursor: pointer; padding: 3px 9px; font-size: 12px; }
-.vs-tools .chip[aria-pressed="true"] { background: var(--text-primary); color: var(--surface-1); border-color: var(--text-primary); }
-.vs-tools input { font: inherit; width: 68px; padding: 3px 6px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-0); color: var(--text-primary); }
-.vs-part { font-size: 13px; }
-/* how strongly each pair moves together + the takeaways (card #824) */
-.vs-pairs, .vs-ins { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; margin: 12px 0; }
-.vs-pair { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-items: center; text-align: left; padding: 10px 12px; font-size: 13px;
-  border: 1px solid var(--border); border-radius: 10px; background: var(--surface-1); color: var(--text-secondary); }
-.vs-pair[aria-pressed="true"] { border-color: var(--text-primary); box-shadow: inset 0 0 0 1px var(--text-primary); }
-.vs-pair b { font-size: 18px; color: var(--text-primary); }
-.vs-pair em { font-style: normal; font-size: 12px; }
-.vs-bar { height: 6px; border-radius: 3px; background: var(--grid); overflow: hidden; }
-.vs-bar i { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
-.vs-key { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 4px 0 0; }
-.vs-key i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
-.vs-key i.ln { width: 18px; height: 3px; border-radius: 2px; background: var(--accent); vertical-align: middle; }
-.vs-ins > div { padding: 10px 12px; border-radius: 10px; background: var(--surface-0); }
-.vs-ins h3 { margin: 0 0 4px; font-size: 14px; } .vs-ins p { margin: 0; font-size: 13.5px; color: var(--text-secondary); }
-.vs-ins p b { color: var(--text-primary); } .vs-pf { display: block; }
+/* any number against any other (cards #821, #824) */
+.vs-tools { display: inline-flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; font-size: 13px; color: var(--text-secondary); }
+.vs-tools select, .vs-tools input { font: inherit; padding: 4px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-0); color: var(--text-primary); }
+.vs-tools input { width: 64px; }
 #cVs { height: 420px; }
 
 /* ---- timeline tab (card #155): queued videos on a dated line ---- */
