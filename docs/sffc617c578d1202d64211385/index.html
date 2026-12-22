@@ -73,12 +73,12 @@
     </article>
 
     <article class="card wide">
-      <div class="card-h"><h2>Performance per Cartoon</h2><span class="card-tools perf-sort" role="group" aria-label="Sort by"><span class="note">Sort by</span><button class="chip" data-sort="eng" aria-pressed="true" title="Most likes, comments, shares and saves first">👍 Engagement</button><button class="chip" data-sort="views" aria-pressed="false" title="Most views first">👁 Views</button></span><span class="note" id="perfCount"></span></div>
+      <div class="card-h"><h2>Performance per Cartoon</h2><span class="card-tools perf-sort" id="perfSort" role="group" aria-label="Sort by"><span class="note">Sort by</span><button class="chip" data-sort="eng" aria-pressed="true" title="Most likes, comments, shares and saves first">👍 Engagement</button><button class="chip" data-sort="views" aria-pressed="false" title="Most views first">👁 Views</button><button class="chip" data-sort="num" aria-pressed="false" title="Highest cartoon number (newest) first"># Number</button></span><span class="note" id="perfCount"></span></div>
       <div class="chart short" id="cEngPosts"></div>
     </article>
 
     <article class="card wide">
-      <div class="card-h"><h2>Average watch time per Cartoon</h2><span class="note">top 15, highest first · average seconds per view · colour = Living / Panning / Drawing · hover for each platform</span><span class="note" id="watchCount"></span></div>
+      <div class="card-h"><h2>Average watch time per Cartoon</h2><span class="note">seconds per view · colour = Living / Panning / Drawing</span><span class="card-tools perf-sort" id="watchSort" role="group" aria-label="Sort by"><span class="note">Sort by</span><button class="chip" data-sort="avg" aria-pressed="true" title="Longest average watch time first">⏱ Watch time</button><button class="chip" data-sort="num" aria-pressed="false" title="Highest cartoon number (newest) first"># Number</button></span><span class="note" id="watchCount"></span></div>
       <div class="chart short" id="cWatch"></div>
     </article>
 
@@ -150,6 +150,6 @@
 
 <!-- defer (card #614): both download alongside the page and still run in this order -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/echarts/5.5.0/echarts.min.js" defer></script>
-<script src="app.js?v=f511a16bd3" defer></script>
+<script src="app.js?v=3d7cd53f0f" defer></script>
 </body>
 </html>

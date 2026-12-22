@@ -890,11 +890,12 @@ const TOP_N = 15;   // Performance per Cartoon shows this many bars; the Cartoon
 function renderEngPosts() {
   const total = c => ENG.reduce((a, [k]) => a + eng(c, k), 0);
   const key = perfSort() === "views" ? cartoonViews : total;   // the "Sort by" chips (user, 2026-11-07)
-  const all = Object.entries(latest().cartoons).sort((a, b) => key(b[1]) - key(a[1]) || +a[0] - +b[0]),   // highest first
+  const byNum = perfSort() === "num";   // newest first (card #820)
+  const all = Object.entries(latest().cartoons).sort((a, b) => byNum ? +b[0] - +a[0] : key(b[1]) - key(a[1]) || +a[0] - +b[0]),   // highest first
         cs = all.slice(0, TOP_N),   // only the top 15 by the chosen sort, so the chart stays readable as cartoons pile up (card #139)
         o = base(), surface = css("--surface-1");
   const any = cs.some(([, c]) => ENG.some(([k]) => eng(c, k)));
-  $("perfCount").textContent = all.length > TOP_N ? `top ${TOP_N} of ${all.length}` : "";
+  $("perfCount").textContent = all.length > TOP_N ? `${byNum ? "latest" : "top"} ${TOP_N} of ${all.length}` : "";
   chart("cEngPosts").setOption({
     ...o, legend: {show: false}, grid: {...o.grid, top: 16},   // no legend: the hover box names each part
     tooltip: {...o.tooltip, trigger: "item",   // the views bar shows views; the stack shows its engagement
@@ -917,7 +918,7 @@ function renderEngPosts() {
   }, true);
 }
 
-// Average watch time per Cartoon (card #457; top 15, highest first since card #464): one bar per cartoon = its average watch time per view, weighted by each
+// Average watch time per Cartoon (card #457; top 15, sorted by the "Sort by" chips): one bar per cartoon = its average watch time per view, weighted by each
 // platform's views (so a 1,000-view YouTube Short counts more than a 10-view Facebook Reel). Hover lists every
 // platform's own average. Bars take the Living / Panning / Drawing colour. Only the selected platforms that report watch time (TikTok, Instagram, YouTube, Facebook).
 const WATCH_TOP = 15;
@@ -929,8 +930,9 @@ function renderWatch() {
     .filter(x => x.parts.length);
   cs.forEach(x => x.avg = avgWatch(x.parts));
   const all = avgWatch(cs.flatMap(x => x.parts)), o = base(), total = cs.length;   // overall average: every cartoon, not only the top 15
-  cs.sort((a, b) => b.avg - a.avg || a.n - b.n).splice(WATCH_TOP);   // highest average first, top 15 (card #464)
-  $("watchCount").textContent = total ? `${total > WATCH_TOP ? `top ${WATCH_TOP} of ${total}` : `${total} cartoon${total === 1 ? "" : "s"}`} · overall ${fmt(all, 1)} s` : "";
+  const byNum = watchSort() === "num";   // newest first (card #820); default: highest average first (card #464)
+  cs.sort((a, b) => byNum ? b.n - a.n : b.avg - a.avg || a.n - b.n).splice(WATCH_TOP);
+  $("watchCount").textContent = total ? `${total > WATCH_TOP ? `${byNum ? "latest" : "top"} ${WATCH_TOP} of ${total}` : `${total} cartoon${total === 1 ? "" : "s"}`} · overall ${fmt(all, 1)} s` : "";
   chart("cWatch").setOption({
     ...o, legend: {show: false}, grid: {...o.grid, top: 16},
     tooltip: {...o.tooltip, trigger: "item", formatter: p => { const x = cs[p.dataIndex];
@@ -1187,11 +1189,15 @@ document.querySelectorAll(".posts-toggle").forEach(b => {
   };
 });
 
-const perfSort = () => { try { return localStorage.getItem("ink-perf-sort") || "eng"; } catch (e) { return "eng"; } };
-{ const bs = document.querySelectorAll(".perf-sort [data-sort]");
-  const sync = () => bs.forEach(b => b.setAttribute("aria-pressed", String(b.dataset.sort === perfSort())));
+// "Sort by" chips of a chart card: the choice is remembered in this browser
+const sortPref = (store, dflt) => () => { try { return localStorage.getItem(store) || dflt; } catch (e) { return dflt; } };
+const perfSort = sortPref("ink-perf-sort", "eng"), watchSort = sortPref("ink-watch-sort", "avg");
+[["perfSort", "ink-perf-sort", perfSort, renderEngPosts], ["watchSort", "ink-watch-sort", watchSort, renderWatch]].forEach(([id, store, get, render]) => {
+  const bs = document.querySelectorAll(`#${id} [data-sort]`);
+  const sync = () => bs.forEach(b => b.setAttribute("aria-pressed", String(b.dataset.sort === get())));
   sync();
-  bs.forEach(b => b.onclick = () => { try { localStorage.setItem("ink-perf-sort", b.dataset.sort); } catch (e) {} sync(); renderEngPosts(); }); }
+  bs.forEach(b => b.onclick = () => { try { localStorage.setItem(store, b.dataset.sort); } catch (e) {} sync(); render(); });
+});
 
 { const b = $("ageAll");
   if (b) {
