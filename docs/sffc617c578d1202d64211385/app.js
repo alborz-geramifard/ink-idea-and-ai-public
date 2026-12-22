@@ -1009,13 +1009,14 @@ function renderVs() {
     name: `${A.ic} ${A.name}`, nameLocation: "middle", nameTextStyle: {color: css("--text-secondary"), fontSize: 12},
     minInterval: k === "watch" ? 0 : 1, splitLine: {lineStyle: {color: css("--grid")}}});
   chart("cVs").setOption({
-    ...o, legend: {show: false}, grid: {...o.grid, left: 30, top: 16, bottom: 30},
+    ...o, legend: {show: false}, grid: {...o.grid, top: 36, bottom: 30},
     tooltip: {...o.tooltip, trigger: "item", confine: true, extraCssText: "max-width:min(420px,90vw);white-space:normal", formatter: d => {
       const q = pts[d.dataIndex];
       return `<b>${num(q.n)} ${esc(now[q.n].title)}</b> ${formatTag(now[q.n].format)} · <b>${h} h</b> after posting` +
         [[y, q.vy], [x, q.vx]].map(([k, v]) => `<br>${VS[k].ic} ${VS[k].name} <b>${VS[k].show(v)}</b><br><span class="vs-part">${part(k, q.c)}</span>`).join(""); }},
     xAxis: {...o.xAxis, ...axis(X, x), nameGap: 28, axisLabel: {...o.xAxis.axisLabel, formatter: v => v + " s"}},
-    yAxis: {...o.yAxis, ...axis(Y, y), nameGap: 44},
+    // the Y name lies flat above the axis: turned sideways it was cut off whenever the tick numbers were short (card #825)
+    yAxis: {...o.yAxis, ...axis(Y, y), nameLocation: "end", nameGap: 14, nameTextStyle: {color: css("--text-secondary"), fontSize: 12, align: "left"}},
     series: [{type: "scatter", symbol: "circle", symbolSize: 20,
       data: pts.map(q => ({value: [q.vx, q.vy], itemStyle: {color: css(FORMAT_TAGS[now[q.n].format] ? "--" + now[q.n].format : "--s6")}})),
       itemStyle: {opacity: .85, borderColor: css("--surface-1"), borderWidth: 1},
