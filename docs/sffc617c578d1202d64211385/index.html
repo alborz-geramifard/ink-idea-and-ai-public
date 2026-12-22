@@ -14,7 +14,7 @@
 <!-- card #614: open the data Worker's connection while the page loads (saves the TLS handshake on the first request) -->
 <link rel="preconnect" href="https://ink-analytics.inkideaandai.workers.dev" crossorigin>
 <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
-<link rel="stylesheet" href="dash.css?v=dd05d5d1ea">
+<link rel="stylesheet" href="dash.css?v=0ecee372f2">
 </head>
 <body>
 <!-- Sign in: the page holds no data; data.json is AES-256-GCM, key = PBKDF2(username + password) -->
@@ -80,6 +80,17 @@
     <article class="card wide">
       <div class="card-h"><h2>Average watch time per Cartoon</h2><span class="note">seconds per view · colour = Living / Panning / Drawing</span><span class="card-tools perf-sort" id="watchSort" role="group" aria-label="Sort by"><span class="note">Sort by</span><button class="chip" data-sort="avg" aria-pressed="true" title="Longest average watch time first">⏱ Watch time</button><button class="chip" data-sort="num" aria-pressed="false" title="Highest cartoon number (newest) first"># Number</button></span><span class="note" id="watchCount"></span></div>
       <div class="chart short" id="cWatch"></div>
+    </article>
+
+    <!-- card #821: watch time vs views / interactions, every cartoon read Z hours after posting -->
+    <article class="card wide">
+      <div class="card-h"><h2 id="vsTitle">Average watch time vs views</h2><span class="note" id="vsCount"></span>
+        <div class="vs-tools" id="vsTools">
+          <span class="vs-ax" role="group" aria-label="Vertical axis"><span class="note">Y</span><button type="button" class="chip" data-ax="y" data-v="views" aria-pressed="false" title="Views on the vertical axis">👁 Views</button><button type="button" class="chip" data-ax="y" data-v="inter" aria-pressed="false" title="Likes, comments, shares and saves on the vertical axis">👍 Interactions</button></span>
+          <span class="vs-ax" role="group" aria-label="Horizontal axis"><span class="note">X</span><button type="button" class="chip" data-ax="x" data-v="watch" aria-pressed="false" title="Average watch time on the horizontal axis">⏱ Watch time</button><button type="button" class="chip" data-ax="x" data-v="views" aria-pressed="false" title="Views on the horizontal axis">👁 Views</button><button type="button" class="chip" data-ax="x" data-v="inter" aria-pressed="false" title="Likes, comments, shares and saves on the horizontal axis">👍 Interactions</button></span>
+          <label class="note vs-ax" title="Every number is read this many hours after the cartoon was posted">at <input type="number" id="vsHours" min="1" step="1" value="24" inputmode="numeric"> h after posting</label>
+        </div></div>
+      <div class="chart" id="cVs"></div>
     </article>
 
     <article class="card wide">
@@ -150,6 +161,6 @@
 
 <!-- defer (card #614): both download alongside the page and still run in this order -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/echarts/5.5.0/echarts.min.js" defer></script>
-<script src="app.js?v=3d7cd53f0f" defer></script>
+<script src="app.js?v=3407377951" defer></script>
 </body>
 </html>

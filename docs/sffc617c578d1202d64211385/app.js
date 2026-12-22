@@ -166,8 +166,13 @@ async function decrypt(key, blob) {
 // "=" (1 = all of them); put them back, sharing the previous snapshot's objects (card #614: 7 MB -> 0.6 MB)
 function unpack(d) {
   if (!d || !d.packed || !d.snapshots) return d;
+  unpackList(d.snapshots); unpackList(d.early || []);
+  delete d.packed;
+  return d;
+}
+function unpackList(list) {
   let prev = {};
-  for (const s of d.snapshots) {
+  for (const s of list) {
     const cs = s.cartoons || {};
     for (const n in cs) {
       const c = cs[n], same = c["="];
@@ -179,8 +184,6 @@ function unpack(d) {
     }
     prev = cs;
   }
-  delete d.packed;
-  return d;
 }
 
 // The last data this browser unlocked, still encrypted, in IndexedDB (card #614): a signed-in visit draws it at once
@@ -950,6 +953,84 @@ function renderWatch() {
   }, true);
 }
 
+// Watch time vs views / interactions (card #821): one numbered dot per cartoon, every number read Z hours after it was
+// posted, so old and new cartoons compare fairly. Both axes and Z are set in the card and remembered in this browser.
+const VS = {watch: {ic: "⏱", name: "Average watch time", of: c => avgWatch(watchParts(c)), show: v => fmt(v, 1) + " s"},
+            views: {ic: "👁", name: "Views", of: cartoonViews, show: v => fmt(v)},
+            inter: {ic: "👍", name: "Interactions", of: c => on().reduce((a, p) => a + inter(c[p.k]), 0), show: v => fmt(v)}};
+const vsSet = (() => {
+  const d = {x: "watch", y: "views", h: 24};
+  try { Object.assign(d, JSON.parse(localStorage.getItem("ink-vs") || "{}")); } catch (e) {}
+  if (!VS[d.x]) d.x = "watch";
+  if (!["views", "inter"].includes(d.y) || d.y === d.x) d.y = d.x === "views" ? "inter" : "views";
+  if (!(d.h >= 1)) d.h = 24;
+  return d;
+})();
+// cartoon n's numbers h hours after posting, straight between the two readings around it. null = not known: younger than
+// h ("new"), or tracking began later ("late")
+function cartoonAt(n, h) {
+  const at = new Date(postedAt(latest().cartoons[n])).getTime();
+  const pts = (DATA.early || []).filter(s => s.cartoons[n]).map(s => [s.cartoons[n].h, s.cartoons[n]]);   // fine steps, first 48 h
+  const end = pts.length ? pts[pts.length - 1][0] : -1;
+  for (const s of snaps()) {
+    const a = (t(s) - at) / 36e5;
+    if (s.cartoons[n] && a >= 0 && a > end) pts.push([a, s.cartoons[n]]);
+  }
+  const j = pts.findIndex(p => p[0] >= h);
+  if (j < 0) return {why: "new"};
+  if (j === 0 && pts[0][0] - h > 1) return {why: "late"};
+  const [hb, b] = pts[j], [ha, a] = pts[Math.max(0, j - 1)], f = hb > ha ? (h - ha) / (hb - ha) : 1;
+  const c = {};
+  for (const p of PLAT) {
+    const u = a[p.k] || {}, v = b[p.k] || {}, d = c[p.k] = {};
+    for (const k of ["views", "likes", "comments", "shares", "saves"]) d[k] = Math.round((u[k] || 0) + ((v[k] || 0) - (u[k] || 0)) * f);
+    const wu = watch(a, p.k), wv = watch(b, p.k);
+    d.avg_watch_s = wu != null && wv != null ? wu + (wv - wu) * f : f < .5 ? wu : wv;   // only one reading has it: the nearer one decides
+  }
+  return {c};
+}
+function renderVs() {
+  const {x, y, h} = vsSet, X = VS[x], Y = VS[y], o = base(), now = latest().cartoons;
+  const skip = {new: 0, late: 0, watch: 0}, pts = [];
+  for (const n of Object.keys(now)) {
+    if (!postedAt(now[n])) continue;
+    const {c, why} = cartoonAt(n, h);
+    if (!c) { skip[why]++; continue; }
+    const vx = X.of(c), vy = Y.of(c);
+    if (vx == null) { skip.watch++; continue; }
+    pts.push({n, c, vx, vy});
+  }
+  $("vsTitle").textContent = `${X.name} vs ${Y.name.toLowerCase()}`;
+  $("vsCount").textContent = [`${pts.length} cartoon${pts.length === 1 ? "" : "s"}`, skip.new && `${skip.new} not ${h} h old yet`,
+    skip.late && `${skip.late} tracked too late`, skip.watch && `${skip.watch} without watch time at ${h} h`].filter(Boolean).join(" · ");
+  const part = (k, c) => {   // what the hover box lists under a number
+    if (k === "inter") return ENG.filter(([e]) => e !== "new_followers").map(([e, , ic]) => `${ic} <b>${fmt(eng(c, e))}</b>`).join(" &nbsp;");
+    const rows = k === "watch" ? watchParts(c).map(w => [w.p, w.s]) : on().map(p => [p, views(c, p.k)]).filter(([, v]) => v);
+    return rows.sort((a, b) => b[1] - a[1]).map(([p, v]) => `${iconHtml(p)} <b>${VS[k].show(v)}</b>`).join(" &nbsp;");
+  };
+  // views on a doubling scale: most cartoons get a few hundred, a hit 10K, and a plain scale piles the rest on the floor
+  const isLog = k => k === "views" && pts.length && pts.every(q => (k === x ? q.vx : q.vy) > 0);
+  const axis = (A, k) => ({type: isLog(k) ? "log" : "value", logBase: 2, scale: k === "watch", axisTick: {show: false},
+    name: `${A.ic} ${A.name}${isLog(k) ? " (each line doubles)" : ""}`, nameLocation: "middle", nameTextStyle: {color: css("--text-secondary"), fontSize: 12},
+    minInterval: k === "watch" ? 0 : 1, splitLine: {lineStyle: {color: css("--grid")}}});
+  chart("cVs").setOption({
+    ...o, legend: {show: false}, grid: {...o.grid, left: 30, top: 16, bottom: 30},
+    tooltip: {...o.tooltip, trigger: "item", confine: true, extraCssText: "max-width:min(420px,90vw);white-space:normal", formatter: d => {
+      const q = pts[d.dataIndex];
+      return `<b>${num(q.n)} ${esc(now[q.n].title)}</b> ${formatTag(now[q.n].format)} · <b>${h} h</b> after posting` +
+        [[y, q.vy], [x, q.vx]].map(([k, v]) => `<br>${VS[k].ic} ${VS[k].name} <b>${VS[k].show(v)}</b><br><span class="vs-part">${part(k, q.c)}</span>`).join(""); }},
+    xAxis: {...o.xAxis, ...axis(X, x), nameGap: 28, axisLabel: {...o.xAxis.axisLabel, formatter: v => x === "watch" ? v + " s" : fmt(v)}},
+    yAxis: {...o.yAxis, ...axis(Y, y), nameGap: 44},
+    series: [{type: "scatter", symbol: "circle", symbolSize: 20,
+      data: pts.map(q => ({value: [q.vx, q.vy], itemStyle: {color: css(FORMAT_TAGS[now[q.n].format] ? "--" + now[q.n].format : "--s6")}})),
+      itemStyle: {opacity: .85, borderColor: css("--surface-1"), borderWidth: 1},
+      label: {show: true, color: css("--surface-1"), fontSize: 10, fontWeight: 700, formatter: d => pts[d.dataIndex].n},
+      emphasis: {scale: 1.35, itemStyle: {opacity: 1}}}],
+    graphic: pts.length ? [] : [{type: "text", left: "center", top: "middle",
+      style: {text: `No numbers at ${h} h on the selected platforms.`, fill: css("--text-muted"), fontSize: 13}}],
+  }, true);
+}
+
 // ---- comments --------------------------------------------------------------------
 const ago = iso => {
   const m = Math.max(0, (Date.now() - new Date(iso).getTime()) / 60000);
@@ -1199,6 +1280,21 @@ const perfSort = sortPref("ink-perf-sort", "eng"), watchSort = sortPref("ink-wat
   bs.forEach(b => b.onclick = () => { try { localStorage.setItem(store, b.dataset.sort); } catch (e) {} sync(); render(); });
 });
 
+{ const box = $("vsTools"), inp = $("vsHours");
+  const sync = () => box.querySelectorAll("[data-ax]").forEach(b => b.setAttribute("aria-pressed", String(vsSet[b.dataset.ax] === b.dataset.v)));
+  const save = () => { try { localStorage.setItem("ink-vs", JSON.stringify(vsSet)); } catch (e) {} sync(); renderVs(); };
+  inp.value = vsSet.h; sync();
+  box.onclick = e => {
+    const b = e.target.closest("[data-ax]"); if (!b) return;
+    vsSet[b.dataset.ax] = b.dataset.v;
+    if (vsSet.x === vsSet.y) {   // never the same thing on both axes: the other one moves over
+      if (b.dataset.ax === "x") vsSet.y = vsSet.x === "views" ? "inter" : "views"; else vsSet.x = "watch";
+    }
+    save();
+  };
+  inp.oninput = () => { const v = Math.round(+inp.value); if (v >= 1) { vsSet.h = v; if (DATA) save(); } };
+  inp.onblur = () => { inp.value = vsSet.h; }; }
+
 { const b = $("ageAll");
   if (b) {
     const sync = () => b.setAttribute("aria-pressed", String(ageAll()));
@@ -1242,7 +1338,7 @@ function renderAll() {
   if (tl) { renderTimeline(); return; }
   fitCharts();   // charts sized while their tab was hidden come back squeezed (ECharts falls back to 100 px)
   if (web) { renderWeb(); return; }
-  renderChanges(); renderTiles(); renderTrend(); renderAge(); renderEngTrend(); renderEngPosts(); renderWatch(); renderMix(); renderBoard(); renderDetail(); renderComments();
+  renderChanges(); renderTiles(); renderTrend(); renderAge(); renderEngTrend(); renderEngPosts(); renderWatch(); renderVs(); renderMix(); renderBoard(); renderDetail(); renderComments();
   // no preloadBig() here any more (card #614): it fetched all ~55 large pictures (7.9 MB) on every visit; the hover
   // loads the one it needs and shows the small thumbnail scaled up until it arrives
 }
