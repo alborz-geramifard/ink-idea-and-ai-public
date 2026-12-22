@@ -444,9 +444,15 @@ document.addEventListener("mousemove", e => {
   if (!zoomCap.hidden) { zoomCap.style.left = x + "px"; zoomCap.style.top = (y + h) + "px"; zoomCap.style.width = w + "px"; }
 });
 
-// average watch time over every cartoon on the selected platforms, weighted by views (card #464; replaced the
-// Instagram-only median). > 60 s per platform is a looping outlier and is left out (see watch()).
-const allWatch = s => avgWatch(Object.values(s.cartoons).flatMap(watchParts));
+// average watch time of the views gained between two readings: every cartoon + platform counts by its new views (card
+// #824; was lifetime views). Uses each one's average at `to`: working out the new views' own watch time from two
+// rounded lifetime averages swings wildly on old cartoons. null = no new views. > 60 s is left out (see watch()).
+function watchBetween(from, to) {
+  if (!from || !to) return null;
+  const parts = Object.entries(to.cartoons).flatMap(([n, c]) =>
+    watchParts(c).map(x => ({...x, v: x.v - views(from.cartoons[n], x.p.k)})).filter(x => x.v > 0));
+  return avgWatch(parts);
+}
 
 // ---- what changed (last 24 h) --------------------------------------------------------
 function renderChanges() {
@@ -491,13 +497,15 @@ function renderTiles() {
   const now = latest(), past = snaps().filter(s => t(s) <= t(now) - 864e5);
   const then = past.length ? past[past.length - 1] : snaps()[0];
   const when = "since yesterday";
+  const before = snaps().filter(s => t(s) <= t(now) - 2 * 864e5).pop();   // 48 h ago: the day before, to compare avg watch
+  const aw = watchBetween(then, now);
   const best = Object.entries(now.cartoons).sort((a, b) => cartoonViews(b[1]) - cartoonViews(a[1]))[0];
   const tiles = [
     ["Views", fmt(allViews(now)), delta(allViews(now), then && allViews(then)) + ` ${when}`],
     ["Interactions", fmt(allInter(now)), delta(allInter(now), then && allInter(then)) + ` ${when}`],
     ["👤", fmt(allFollowers(now)), delta(allFollowers(now), then && allFollowers(then)) + ` ${when}`],
-    [`<span title="Average watch time per view on the selected platforms, weighted by views">⏱ Avg watch</span>`, allWatch(now) == null ? "–" : fmt(allWatch(now), 1) + " s",
-     delta(allWatch(now), then && allWatch(then), 1) + ` ${when}`],
+    [`<span title="Average watch time over the last 24 hours on the selected platforms: each cartoon counts by the views it got in that time">⏱ Avg watch · 24 h</span>`,
+     aw == null ? "–" : fmt(aw, 1) + " s", aw == null ? `<span class="muted">no new views</span>` : delta(aw, watchBetween(before, then), 1) + " vs the day before"],
     ["Top cartoon", best ? num(best[0], "lg") : "–", best ? `${esc(best[1].title)} · ${fmt(cartoonViews(best[1]))} views` : ""],
   ];
   $("tiles").innerHTML = tiles.map(([k, v, d]) =>
@@ -986,6 +994,32 @@ function cartoonAt(n, h) {
   }
   return {c};
 }
+// ---- how the numbers move together (card #824) ----
+const median = a => { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return !s.length ? null : s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+// Spearman's rank correlation, −1 to 1: compares the order of the cartoons, so one 10K hit can't make or break it
+function rankCorr(a, b) {
+  const n = a.length; if (n < 3) return null;
+  const rank = v => { const s = [...v].sort((x, y) => x - y); return v.map(x => (s.indexOf(x) + s.lastIndexOf(x)) / 2); };
+  const ra = rank(a), rb = rank(b), m = (n - 1) / 2;
+  let ab = 0, aa = 0, bb = 0;
+  for (let i = 0; i < n; i++) { const x = ra[i] - m, y = rb[i] - m; ab += x * y; aa += x * x; bb += y * y; }
+  return aa && bb ? ab / Math.sqrt(aa * bb) : null;
+}
+const typ = v => fmt(v, v < 10 ? 1 : 0);   // a median of 2.5 likes isn't 3
+const VS_MIN = 12;   // fewer cartoons than this say nothing
+// in words; "no clear link" when chance alone gives that much one time in twenty (|r| < ~2 / sqrt(n - 1))
+function linkWord(r, n) {
+  if (r == null || n < VS_MIN) return "too few";
+  const a = Math.abs(r);
+  if (a < 2 / Math.sqrt(n - 1)) return "no clear link";
+  return (a >= .6 ? "strong" : a >= .4 ? "clear" : "weak") + (r < 0 ? " opposite" : "") + " link";
+}
+// the cartoons in three equal groups by x (low, middle, high), each with its typical (median) x and y: the trend line
+function vsThirds(pts) {
+  const s = [...pts].sort((a, b) => a.vx - b.vx), n = s.length;
+  return n < VS_MIN ? [] : [0, 1, 2].map(i => { const g = s.slice(Math.round(n * i / 3), Math.round(n * (i + 1) / 3));
+    return {x: median(g.map(q => q.vx)), y: median(g.map(q => q.vy)), lo: g[0].vx, hi: g[g.length - 1].vx, n: g.length}; });
+}
 function renderVs() {
   const {y, h} = vsSet, x = "watch", X = VS[x], Y = VS[y], o = base(), now = latest().cartoons;
   const skip = {new: 0, late: 0, watch: 0}, pts = [];
@@ -1005,6 +1039,23 @@ function renderVs() {
     const rows = k === "watch" ? watchParts(c).map(w => [w.p, w.s]) : on().map(p => [p, views(c, p.k)]).filter(([, v]) => v);
     return rows.sort((a, b) => b[1] - a[1]).map(([p, v]) => `${iconHtml(p)} <b>${VS[k].show(v)}</b>`).join(" &nbsp;");
   };
+  // the trend line runs through the thirds' typical cartoons; how far off it a cartoon is counts in doublings
+  const thirds = vsThirds(pts);
+  const expected = v => {   // the trend line's height at v, level beyond its ends
+    const [a, b, c] = thirds;
+    if (v <= a.x) return a.y;
+    if (v >= c.x) return c.y;
+    const [p, q] = v <= b.x ? [a, b] : [b, c];
+    return q.x > p.x ? p.y + (q.y - p.y) * (v - p.x) / (q.x - p.x) : q.y;
+  };
+  const lg = v => Math.log2(Math.max(v, .5));   // no log of 0: it counts as half of 1
+  // the cartoons farthest from the trend, at least 2x off: named on the plot and under it
+  const off = thirds.length ? pts.map(q => ({...q, d: lg(q.vy) - lg(expected(q.vx))})).sort((a, b) => b.d - a.d) : [];
+  const over = off.filter(q => q.d >= 1).slice(0, 3), under = off.filter(q => q.d <= -1).slice(-3).reverse();
+  const named = [...over, ...under];
+  const xs = pts.map(q => q.vx), x0 = Math.min(...xs), x1 = Math.max(...xs);
+  const rightEdge = q => q.vx > x0 + (x1 - x0) * .75;   // its name goes on the left, or it is cut off
+  renderVsText(pts, thirds, over, under);
   const axis = (A, k) => ({type: "value", scale: k === "watch", axisTick: {show: false},
     name: `${A.ic} ${A.name}`, nameLocation: "middle", nameTextStyle: {color: css("--text-secondary"), fontSize: 12},
     minInterval: k === "watch" ? 0 : 1, splitLine: {lineStyle: {color: css("--grid")}}});
@@ -1017,14 +1068,61 @@ function renderVs() {
     xAxis: {...o.xAxis, ...axis(X, x), nameGap: 28, axisLabel: {...o.xAxis.axisLabel, formatter: v => v + " s"}},
     // the Y name lies flat above the axis: turned sideways it was cut off whenever the tick numbers were short (card #825)
     yAxis: {...o.yAxis, ...axis(Y, y), nameLocation: "end", nameGap: 14, nameTextStyle: {color: css("--text-secondary"), fontSize: 12, align: "left"}},
-    series: [{type: "scatter", symbol: "circle", symbolSize: 20,
+    series: [{type: "scatter", symbol: "circle", symbolSize: 20, z: 3,
       data: pts.map(q => ({value: [q.vx, q.vy], itemStyle: {color: css(FORMAT_TAGS[now[q.n].format] ? "--" + now[q.n].format : "--s6")}})),
       itemStyle: {opacity: .85, borderColor: css("--surface-1"), borderWidth: 1},
       label: {show: true, color: css("--surface-1"), fontSize: 10, fontWeight: 700, formatter: d => pts[d.dataIndex].n},
-      emphasis: {scale: 1.35, itemStyle: {opacity: 1}}}],
+      emphasis: {scale: 1.35, itemStyle: {opacity: 1}}},
+    {type: "line", silent: true, z: 4, symbol: "circle", symbolSize: 9, data: thirds.map(g => [g.x, g.y]),   // the trend
+      lineStyle: {color: css("--accent"), width: 3}, itemStyle: {color: css("--accent"), borderColor: css("--surface-1"), borderWidth: 2},
+      label: {show: true, position: "top", distance: 9, color: css("--text-primary"), fontSize: 12, fontWeight: 700,
+              backgroundColor: css("--surface-1"), borderColor: css("--accent"), borderWidth: 1, borderRadius: 6, padding: [3, 6],
+              formatter: d => `typical ${typ(thirds[d.dataIndex].y)}`}},
+    {type: "scatter", silent: true, z: 2, symbolSize: 20, itemStyle: {color: "transparent"},   // names of the standouts
+      data: named.map(q => ({value: [q.vx, q.vy], label: {position: rightEdge(q) ? "left" : "right"}})), labelLayout: {hideOverlap: true},
+      label: {show: true, distance: 3, color: css("--text-secondary"), fontSize: 11, formatter: d => now[named[d.dataIndex].n].title}}],
     graphic: pts.length ? [] : [{type: "text", left: "center", top: "middle",
       style: {text: `No numbers at ${h} h on the selected platforms.`, fill: css("--text-muted"), fontSize: 13}}],
   }, true);
+}
+// Around the plot: how strongly each pair moves together, and what that means. All worked out from the same numbers.
+function renderVsText(pts, thirds, over, under) {
+  const {y, h} = vsSet, x = "watch", now = latest().cartoons, n = pts.length, word = {watch: "watch time", views: "views", inter: "interactions"};
+  const corr = (ps, a, b) => { const q = ps.map(p => [VS[a].of(p.c), VS[b].of(p.c)]).filter(v => v[0] != null && v[1] != null);
+    return {n: q.length, r: rankCorr(q.map(v => v[0]), q.map(v => v[1]))}; };
+  const sc = r => r == null ? "–" : (r < 0 ? "−" : "+") + Math.abs(r).toFixed(2);
+  const all = Object.keys(now).filter(k => postedAt(now[k])).map(k => ({n: k, c: cartoonAt(k, h).c})).filter(q => q.c);
+  const ps = all.filter(q => VS.watch.of(q.c) != null);   // the same cartoons in all three pairs, so they compare fairly
+  const pairs = [["watch", "views"], ["watch", "inter"], ["views", "inter"]].map(([a, b]) => ({a, b, ...corr(ps, a, b)}));
+  // the two pairs with watch time switch the plot; views vs interactions is only a score (X is always watch time, card #821)
+  $("vsPairs").innerHTML = pairs.map(q => { const btn = q.a === x, tag = btn ? "button" : "div";
+    return `<${tag} class="vs-pair"${btn ? ` type="button" data-y="${q.b}" aria-pressed="${q.b === y}" title="Show this pair on the plot"` : ""}>` +
+      `<span>${VS[q.a].ic} ${VS[q.a].name} ↔ ${VS[q.b].ic} ${word[q.b]}</span><b>${sc(q.r)}</b><span class="vs-bar"><i style="width:${Math.round(Math.abs(q.r || 0) * 100)}%"></i></span><em>${linkWord(q.r, q.n)}</em></${tag}>`; }).join("");
+  const me = {n, r: rankCorr(pts.map(q => q.vx), pts.map(q => q.vy))}, link = linkWord(me.r, n), real = / link$/.test(link) && link !== "no clear link";
+  const out = [];
+  if (thirds.length) {
+    const [a, , c] = thirds, ratio = a.y > 0 ? c.y / a.y : null, show = VS[x].show;
+    out.push([real ? me.r > 0 ? `More ${word[x]}, more ${word[y]}` : `More ${word[x]}, fewer ${word[y]}` : `${VS[x].name} doesn't tell you the ${word[y]}`,
+      `The top third (${show(c.lo)} and up) typically gets <b>${typ(c.y)}</b> ${word[y]}; the bottom third (up to ${show(a.hi)}) gets <b>${typ(a.y)}</b>` +
+      (ratio >= 1.15 ? `: <b>${ratio >= 10 ? Math.round(ratio) : +ratio.toFixed(1)}×</b> as many.` : ".")]);
+  } else out.push(["Too few cartoons", `${n} here; at least ${VS_MIN} are needed to see a pattern.`]);
+  // the same pair inside each platform: a link that is only there in the mix comes from the mix
+  const val = (k, c, p) => k === "watch" ? watch(c, p.k) : k === "views" ? views(c, p.k) : inter(c[p.k]);
+  const per = on().map(p => { const q = all.filter(o => views(o.c, p.k) > 0).map(o => [val(x, o.c, p), val(y, o.c, p)]).filter(v => v[0] != null);
+    return {p, n: q.length, r: rankCorr(q.map(v => v[0]), q.map(v => v[1]))}; }).filter(q => q.n >= VS_MIN && q.r != null).sort((a, b) => b.r - a.r);
+  if (per.length) out.push(["Platform by platform", per.map(q => `<span class="vs-pf" title="${q.n} cartoons">${iconHtml(q.p)} <b>${sc(q.r)}</b> ${linkWord(q.r, q.n)}</span>`).join("") ]);
+  // does watch time bring interactions by itself, or only through the views? (partial correlation)
+  const [wv, wi, vi] = pairs.map(q => q.r);
+  if (ps.length >= VS_MIN && [wv, wi, vi].every(r => r != null && Math.abs(r) < 1) && linkWord(wi, ps.length) !== "no clear link" && wi > 0) {
+    const own = (wi - wv * vi) / Math.sqrt((1 - wv * wv) * (1 - vi * vi)), none = linkWord(own, ps.length - 1) === "no clear link";
+    out.push(["Where the interactions come from", none
+      ? `Mostly from views. Among cartoons with similar views, longer watching adds little (${sc(own)}).`
+      : `Not only from views: among cartoons with similar views, the longer-watched ones still ${own > 0 ? "get more" : "get fewer"} (${sc(own)}).`]);
+  }
+  const list = a => a.map(q => `${num(q.n)} ${esc(now[q.n].title)} <span class="muted">${fmt(q.vy)}</span>`).join(", ");
+  if (over.length || under.length) out.push(["Off the trend", [over.length && `▲ Far more ${word[y]} than their ${word[x]} suggest${x === "watch" ? "s" : ""}: ${list(over)}`,
+    under.length && `▼ Far fewer: ${list(under)}`].filter(Boolean).join("<br>")]);
+  $("vsIns").innerHTML = out.map(([t, b]) => `<div><h3>${t}</h3><p>${b}</p></div>`).join("");
 }
 
 // ---- comments --------------------------------------------------------------------
@@ -1285,6 +1383,7 @@ const perfSort = sortPref("ink-perf-sort", "eng"), watchSort = sortPref("ink-wat
     vsSet.y = b.dataset.v;
     save();
   };
+  $("vsPairs").onclick = e => { const b = e.target.closest("[data-y]"); if (b) { vsSet.y = b.dataset.y; save(); } };
   inp.oninput = () => { const v = Math.round(+inp.value); if (v >= 1) { vsSet.h = v; if (DATA) save(); } };
   inp.onblur = () => { inp.value = vsSet.h; }; }
 
