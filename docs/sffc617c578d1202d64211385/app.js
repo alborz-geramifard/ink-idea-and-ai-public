@@ -1169,6 +1169,13 @@ const FORMAT_TAGS = {panning: ["Panning", "Camera pans and zooms over the still 
 const formatTag = f => FORMAT_TAGS[f] ? `<span class="ftag ftag-${f}" title="${FORMAT_TAGS[f][1]}">${FORMAT_TAGS[f][0]}</span>` : "";
 // is cartoon n live on dashboard column k? From links.json via stats.py (DATA.posted, card #88, 2026-11-10)
 const posted = (n, k) => ((DATA && DATA.posted || {})[String(n)] || []).includes(k);
+// a platform's view count in the table, linked to that post (card #927: the links were only in the panel under the table)
+function postLink(row, p) {
+  const url = (row.c[p.k] || {}).url, label = `Open ${row.c.title} on ${p.label}`;
+  return url && /^https:\/\//.test(url)
+    ? `<a class="post-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="${esc(label)}" aria-label="${esc(`${fmt(row[p.k])} views. ${label}`)}">${fmt(row[p.k])}</a>`
+    : fmt(row[p.k]);
+}
 function renderBoard() {
   const r = inRange(), now = latest(), ps = on();
   const past = snaps().filter(s => t(s) <= t(now) - 864e5), day = past.length ? past[past.length - 1] : null;
@@ -1199,7 +1206,7 @@ function renderBoard() {
   const cols = [["n", "Cartoon", "Cartoon number and title. Click a row to see its history"],
                 ["total", "∑", "Views: total views on the selected platforms"],
                 ["change", "Δ (1D)", "Views gained since the same time yesterday"],
-                ...pcols.map(p => [p.k, plain(iconHtml(p)), `Views on ${p.label}`]),
+                ...pcols.map(p => [p.k, plain(iconHtml(p)), `Views on ${p.label}. Click a number to open the post`]),
                 ["inter", "∑", "Interactions: likes + comments + shares + saves on the selected platforms"],
                 ...ecols.map(([k, l, ic]) => [k, ic, ENG_TIP[k] || `${l} on the selected platforms`]),
                 ["rate", "Eng %", "Engagement rate: interactions (likes + comments + shares + saves) per 100 views on the selected platforms. 5% = 5 interactions for every 100 views"],
@@ -1211,7 +1218,7 @@ function renderBoard() {
     rows.map((row, i) => `<tr data-n="${row.n}" class="${[row.n === state.sel ? "sel" : "", i >= TOP_N && row.n !== state.sel ? "more" : ""].join(" ").trim()}">
       <td><div class="cell-cartoon">${thumb(row.n)}<span>${num(row.n)} ${esc(row.c.title)}${formatTag(row.c.format)}</span></div></td>
       <td><b>${fmt(row.total)}</b></td>
-      <td>${row.change == null ? `<span class="muted">–</span>` : delta(row.total, row.total - row.change)}</td>${pcols.map(p => `<td>${fmt(row[p.k])}</td>`).join("")}
+      <td>${row.change == null ? `<span class="muted">–</span>` : delta(row.total, row.total - row.change)}</td>${pcols.map(p => `<td>${postLink(row, p)}</td>`).join("")}
       <td><b>${fmt(row.inter)}</b></td>${ecols.map(([k]) => `<td class="${row[k] ? "" : "muted"}">${fmt(row[k])}</td>`).join("")}
       <td>${row.rate == null ? "–" : fmt(row.rate, 1) + "%"}</td><td>${row.aw == null ? "–" : fmt(row.aw, 1) + " s"}</td>
       <td>${row.tc == null ? "–" : fmt(row.tc, 1) + "%"}</td>
@@ -1225,6 +1232,7 @@ function renderBoard() {
     renderBoard();
   };
   $("board").querySelector("tbody").onclick = e => {
+    if (e.target.closest("a")) return;   // a view count opens the post, the rest of the row its history
     const tr = e.target.closest("tr[data-n]"); if (!tr) return;
     state.sel = +tr.dataset.n === state.sel ? null : +tr.dataset.n;
     renderBoard(); renderDetail(); renderComments();

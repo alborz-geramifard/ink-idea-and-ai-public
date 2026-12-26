@@ -125,6 +125,8 @@ main { max-width: 1240px; margin: 0 auto; padding: 20px 16px 40px; }
 .board th.sorted::after { content: " ▾"; } .board th.sorted.asc::after { content: " ▴"; }
 .board tbody tr { cursor: pointer; }
 .board tbody tr:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.board a.post-link { color: inherit; text-decoration: underline dotted; text-decoration-color: var(--text-muted); text-underline-offset: 3px; }
+.board a.post-link:hover, .board a.post-link:focus-visible { color: var(--accent); text-decoration-style: solid; text-decoration-color: currentColor; }
 .board tr.sel { background: color-mix(in srgb, var(--accent) 16%, transparent); }
 .badge { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border); color: var(--text-secondary); margin-left: 6px; }
 .badge.living { border-color: var(--living); }
