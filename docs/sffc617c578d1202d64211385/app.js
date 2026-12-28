@@ -899,27 +899,33 @@ function renderEngTrend() {
 
 const TOP_N = 15;   // Performance per Cartoon shows this many bars; the Cartoons table shows this many rows until its arrow expands it (card #349)
 function renderEngPosts() {
-  const total = c => ENG.reduce((a, [k]) => a + eng(c, k), 0);
-  const key = perfSort() === "views" ? cartoonViews : total;   // the "Sort by" chips (user, 2026-11-07)
+  const fol = Object.fromEntries(Object.entries(latest().cartoons).map(([n, c]) => [n, followersOf(n, c)]));   // card #988
+  const part = (n, c, k) => k === "new_followers" ? (fol[n] ? fol[n].v : 0) : eng(c, k);
+  const total = (c, n) => ENG.reduce((a, [k]) => a + part(n, c, k), 0);
+  const key = {views: cartoonViews, fol: (c, n) => fol[n] ? fol[n].v : -1}[perfSort()] || total;   // the "Sort by" chips (user, 2026-11-07)
   const byNum = perfSort() === "num";   // newest first (card #820)
-  const all = Object.entries(latest().cartoons).sort((a, b) => byNum ? +b[0] - +a[0] : key(b[1]) - key(a[1]) || +a[0] - +b[0]),   // highest first
+  const all = Object.entries(latest().cartoons).sort((a, b) => byNum ? +b[0] - +a[0] : key(b[1], b[0]) - key(a[1], a[0]) || +a[0] - +b[0]),   // highest first
         cs = all.slice(0, TOP_N),   // only the top 15 by the chosen sort, so the chart stays readable as cartoons pile up (card #139)
         o = base(), surface = css("--surface-1");
-  const any = cs.some(([, c]) => ENG.some(([k]) => eng(c, k)));
+  const any = cs.some(([n, c]) => total(c, n));
   $("perfCount").textContent = all.length > TOP_N ? `${byNum ? "latest" : "top"} ${TOP_N} of ${all.length}` : "";
   chart("cEngPosts").setOption({
-    ...o, legend: {show: false}, grid: {...o.grid, top: 16},   // no legend: the hover box names each part
+    ...o, legend: {show: false}, grid: {...o.grid, top: 26},   // no legend: the hover box names each part; room for the +followers label
     tooltip: {...o.tooltip, trigger: "item",   // the views bar shows views; the stack shows its engagement
               formatter: p => { const [n, c] = cs[p.dataIndex], head = `<b>${num(n)} ${esc(c.title)}</b><br>`;
                 return head + (p.seriesName === "👁" ? `👁 <b>${fmt(p.value)}</b>`
-                  : ENG.map(([k, , ic, col]) => [ic, eng(c, k), col]).sort((a, b) => b[1] - a[1])   // the hovered part in its bar colour
-                      .map(([ic, v, col]) => ic === p.seriesName ? `<span style="background:${css(col)};color:#fff;font-weight:700;border-radius:4px;padding:1px 6px;margin-left:-6px">${ic} ${fmt(v)}</span>` : `${ic} <b>${fmt(v)}</b>`).join("<br>")); }},
+                  : ENG.map(([k, , ic, col]) => [ic, part(n, c, k), col]).sort((a, b) => b[1] - a[1])   // the hovered part in its bar colour
+                      .map(([ic, v, col]) => ic === p.seriesName ? `<span style="background:${css(col)};color:#fff;font-weight:700;border-radius:4px;padding:1px 6px;margin-left:-6px">${ic} ${fmt(v)}</span>` : `${ic} <b>${ic === "👤" && !fol[n] ? "–" : fmt(v)}</b>`)
+                      .map(l => l.includes("👤") && fol[n] && fol[n].parts.length   // which platforms they came from
+                        ? `${l} <span style="opacity:.8">${fol[n].parts.sort((a, b) => b.v - a.v).map(x => `${iconHtml(x.p)} ${fmt(x.v)}`).join(" ")}</span>` : l).join("<br>")); }},
     xAxis: {...o.xAxis, type: "category", data: cs.map(([n]) => `{num|${n}}`),   // numbers only; the title is in the tooltip
             axisLabel: {...o.xAxis.axisLabel, interval: 0, fontSize: 11, rich: {num: numRich(16)}}},
     yAxis: [{...o.yAxis, type: "value", minInterval: 1},
             {...o.yAxis, type: "value", minInterval: 1, position: "right", splitLine: {show: false}}],   // total views on the right
     series: [...ENG.map(([k, l, ic, c], i) => ({
-      name: ic, type: "bar", stack: "eng", barMaxWidth: 34, data: cs.map(([, cc]) => eng(cc, k)),
+      name: ic, type: "bar", stack: "eng", barMaxWidth: 34, data: cs.map(([n, cc]) => part(n, cc, k)),
+      ...(k === "new_followers" ? {label: {show: true, position: "top", distance: 3, color: css("--text-primary"), fontSize: 11, fontWeight: "bold",
+                                           formatter: p => p.value ? `+${fmt(p.value)}` : ""}} : {}),   // followers gained, on top of the bar (card #988)
       itemStyle: {color: css(c), borderColor: surface, borderWidth: 1,
                   borderRadius: i === ENG.length - 1 ? [4, 4, 0, 0] : 0}, emphasis: {focus: "series"}})),
       {name: "👁", type: "bar", yAxisIndex: 1, barMaxWidth: 34, barGap: "15%", data: cs.map(([, cc]) => cartoonViews(cc)),   // beside the stack
@@ -1026,6 +1032,14 @@ function followersAt(n, h) {
   const f = (DATA.followed || {})[n];
   if (!f) return null;
   return on().reduce((a, p) => a + ((f[p.k === "instagram_reel" ? "instagram" : p.k] || []).filter(([at]) => at <= h).pop() || [0, 0])[1], 0);
+}
+// new followers cartoon n brought so far on the selected platforms (card #988): per platform the post's own number (TikTok
+// Studio) or the gain credited to it, whichever is higher. null = posted before tracking began and nothing reported
+function followersOf(n, c) {
+  const f = (DATA.followed || {})[n];
+  const parts = on().map(p => ({p, v: Math.max((c[p.k] || {}).new_followers || 0,
+    ((f && f[p.k === "instagram_reel" ? "instagram" : p.k] || []).slice(-1)[0] || [0, 0])[1])})).filter(x => x.v);
+  return f || parts.length ? {v: parts.reduce((a, x) => a + x.v, 0), parts} : null;
 }
 // is number k of this cartoon an estimate? Watch time: when most of the views behind it have an estimated average
 function isEst(c, k) {
@@ -1182,6 +1196,7 @@ function renderBoard() {
   const rows = Object.entries(now.cartoons).map(([n, c]) => {
     const row = {n: +n, c, total: cartoonViews(c), inter: ps.reduce((a, p) => a + inter(c[p.k]), 0)};
     ENG.forEach(([k]) => { row[k] = eng(c, k); });
+    row.new_followers = (followersOf(n, c) || {v: 0}).v;   // the same number as in Performance per Cartoon (card #988)
     row.rate = rate(c); row.aw = avgWatch(watchParts(c));   // one average watch column for all selected platforms (card #464)
     row.tc = c.tiktok && c.tiktok.completion_pct != null ? c.tiktok.completion_pct : null;
     // posted but not read yet (X every 3 h, LinkedIn every 4 h) shows 0; "–" only where it was never posted (card #88)
@@ -1202,7 +1217,7 @@ function renderBoard() {
   // every header says what it means on hover (card #540): [key, label, tooltip]; the tooltip covers the whole header cell
   const plain = h => h.replace(/ title="[^"]*"/g, "");   // the header tooltip replaces the logos' own titles
   const ENG_TIP = {saves: "Saves (bookmarks) on the selected platforms",
-                   new_followers: "New followers gained from this cartoon on the selected platforms (only where the platform reports it)"};
+                   new_followers: "New followers gained from this cartoon on the selected platforms (TikTok reports it per video; elsewhere a gain counts for the last cartoon posted before it)"};
   const cols = [["n", "Cartoon", "Cartoon number and title. Click a row to see its history"],
                 ["total", "∑", "Views: total views on the selected platforms"],
                 ["change", "Δ (1D)", "Views gained since the same time yesterday"],

@@ -256,6 +256,8 @@ a.icon.sitelink:hover { color: var(--text-primary); border-color: var(--accent);
 .posts-toggle[aria-pressed="false"] { opacity: .45; text-decoration: line-through; }
 .posts-toggle + .total-toggle { margin-left: 6px; }
 .perf-sort .chip { cursor: pointer; }
+.perf-sort { flex-wrap: wrap; }   /* four chips on a phone (card #988) */
+.perf-sort .chip, .perf-sort .note { white-space: nowrap; }
 /* any number against any other (cards #821, #824) */
 .vs-tools { display: inline-flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; font-size: 13px; color: var(--text-secondary); }
 .vs-tools select, .vs-tools input { font: inherit; padding: 4px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-0); color: var(--text-primary); }
