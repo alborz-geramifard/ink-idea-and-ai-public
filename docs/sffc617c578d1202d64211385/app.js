@@ -974,8 +974,8 @@ const VS = {views: {name: "Views", of: cartoonViews},
             inter: {name: "Interactions", of: c => on().reduce((a, p) => a + inter(c[p.k]), 0)},
             ...Object.fromEntries(ENG.filter(([k]) => k !== "new_followers").map(([k, name]) => [k, {name, of: c => eng(c, k)}])),
             followers: {name: "New followers", of: c => c.fol},
-            // the second the punchline is first readable (card #1076, Config/main_point.yaml): the same at every h, never an estimate
-            main: {name: "Main point shown at", of: c => c.main, show: v => fmt(v, 1) + " s"}};
+            // the first second with the whole cartoon in frame (cards #1076, #1100, Config/whole_cartoon.yaml): the same at every h, never an estimate
+            main: {name: "Whole cartoon shown at", of: c => c.main, show: v => fmt(v, 1) + " s"}};
 const vsSet = (() => {
   let d = {};
   try { d = JSON.parse(localStorage.getItem("ink-vs") || "{}") || {}; } catch (e) {}
@@ -1090,7 +1090,7 @@ function renderVs() {
     if (!c) { young++; continue; }
     if (skip) delete c[skip];
     c.fol = followersAt(n, h, skip);
-    c.main = ((DATA.main_point || {})[n] || [null])[0];
+    c.main = (DATA.whole_at || {})[n] ?? null;
     if (byMain && c.main == null) unread++;
     const vx = X.of(c), vy = Y.of(c);
     if ((x === "followers" || y === "followers") && c.fol == null) unknown++;
@@ -1098,7 +1098,7 @@ function renderVs() {
   }
   const est = pts.filter(q => q.ex || q.ey).length;
   $("vsCount").textContent = [`${pts.length} cartoon${pts.length === 1 ? "" : "s"}`, est && `○ ${est} estimated`, young && `${young} too new`, unknown && `${unknown} posted before tracking`,
-    unread && `${unread} without a main point`, byMain && on().some(p => p.k === skip) && "without Facebook (its copy opens on the finished cartoon)"].filter(Boolean).join(" · ");
+    unread && `${unread} without a whole cartoon time`, byMain && on().some(p => p.k === skip) && "without Facebook (its copy opens on the finished cartoon)"].filter(Boolean).join(" · ");
   const top = vals => vals.length ? vsTop(vals) : {max: 1, step: 1};
   const tx = top(pts.map(q => q.vx)), ty = top(pts.map(q => q.vy));
   // the line and its % come from the dots as drawn, hits at the edge, so they match what you see and one hit can't make them
@@ -1111,7 +1111,7 @@ function renderVs() {
   const show = (A, v, e) => (e ? "≈ " : "") + (A.show || fmt)(v), ink = css("--num"), paper = css("--surface-1");
   // off both axes = the same corner: side by side there, or only the last one shows
   const corner = pts.filter(q => q.vx > tx.max && q.vy > ty.max);
-  // most videos show the main point from the first frame: those fan out around 0 s, in a step of room before it
+  // many videos open on the whole cartoon: those fan out around 0 s, in a step of room before it
   const box = $("cVs"), len = [box.clientWidth - 100, box.clientHeight - 74], m = y === "main" ? 1 : 0, zero = byMain ? pts.filter(q => (m ? q.vy : q.vx) === 0) : [];
   const col = swarm(zero.map(q => dots[pts.indexOf(q)][1 - m] / (m ? tx : ty).max * len[1 - m]), 19);
   const wide = Math.max(1, ...col.map(c => 2 * Math.abs(c))), end = m ? ty : tx, room = len[m] * end.step / (end.max + end.step);
@@ -1123,7 +1123,7 @@ function renderVs() {
   chart("cVs").setOption({
     ...o, legend: {show: false}, grid: {...o.grid, top: 44, right: 56, bottom: 30},
     tooltip: {...o.tooltip, trigger: "item", confine: true, formatter: d => { const q = pts[d.dataIndex];
-      return `<b>${num(q.n)} ${esc(now[q.n].title)}</b><br>${Y.name} <b>${show(Y, q.vy, q.ey)}</b><br>${X.name} <b>${show(X, q.vx, q.ex)}</b>${byMain ? `<br><span style="opacity:.8">${esc(DATA.main_point[q.n][1])}</span>` : ""}`; }},
+      return `<b>${num(q.n)} ${esc(now[q.n].title)}</b><br>${Y.name} <b>${show(Y, q.vy, q.ey)}</b><br>${X.name} <b>${show(X, q.vx, q.ex)}</b>`; }},
     xAxis: {...o.xAxis, ...axis(X, tx), nameLocation: "middle", nameGap: 28, axisLabel: {...o.xAxis.axisLabel, formatter: label(x)}},
     // the Y name lies flat above the axis: turned sideways it was cut off whenever the tick numbers were short (card #825)
     yAxis: {...o.yAxis, ...axis(Y, ty), nameLocation: "end", nameGap: 18, axisLabel: {...o.yAxis.axisLabel, formatter: label(y)},
