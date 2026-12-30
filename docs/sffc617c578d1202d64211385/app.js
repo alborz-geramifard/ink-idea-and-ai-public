@@ -973,7 +973,9 @@ const VS = {views: {name: "Views", of: cartoonViews},
             watch: {name: "Average watch time", of: c => avgWatch(watchParts(c)), show: v => fmt(v, 1) + " s"},
             inter: {name: "Interactions", of: c => on().reduce((a, p) => a + inter(c[p.k]), 0)},
             ...Object.fromEntries(ENG.filter(([k]) => k !== "new_followers").map(([k, name]) => [k, {name, of: c => eng(c, k)}])),
-            followers: {name: "New followers", of: c => c.fol}};
+            followers: {name: "New followers", of: c => c.fol},
+            // the second the punchline is first readable (card #1076, Config/main_point.yaml): the same at every h, never an estimate
+            main: {name: "Main point shown at", of: c => c.main, show: v => fmt(v, 1) + " s"}};
 const vsSet = (() => {
   let d = {};
   try { d = JSON.parse(localStorage.getItem("ink-vs") || "{}") || {}; } catch (e) {}
@@ -1028,10 +1030,10 @@ function readings(n) {   // fine steps for the first 48 h (DATA.early), then the
 }
 // new followers cartoon n brought by h hours after posting on the selected platforms (stats.followed); null = posted before
 // tracking began
-function followersAt(n, h) {
+function followersAt(n, h, skip) {
   const f = (DATA.followed || {})[n];
   if (!f) return null;
-  return on().reduce((a, p) => a + ((f[p.k === "instagram_reel" ? "instagram" : p.k] || []).filter(([at]) => at <= h).pop() || [0, 0])[1], 0);
+  return on().filter(p => p.k !== skip).reduce((a, p) => a + ((f[p.k === "instagram_reel" ? "instagram" : p.k] || []).filter(([at]) => at <= h).pop() || [0, 0])[1], 0);
 }
 // new followers cartoon n brought so far on the selected platforms (card #988): per platform the post's own number (TikTok
 // Studio) or the gain credited to it, whichever is higher. null = posted before tracking began and nothing reported
@@ -1043,6 +1045,7 @@ function followersOf(n, c) {
 }
 // is number k of this cartoon an estimate? Watch time: when most of the views behind it have an estimated average
 function isEst(c, k) {
+  if (k === "main") return false;
   if (c.est || k !== "watch") return c.est;
   const w = watchParts(c), sum = a => a.reduce((x, y) => x + y.v, 0);
   return sum(w.filter(x => c[x.p.k].wEst)) > sum(w) / 2;
@@ -1065,20 +1068,37 @@ function fitLine(q) {
   for (const [x, y] of q) { xy += (x - mx) * (y - my); xx += (x - mx) ** 2; yy += (y - my) ** 2; }
   return xx && yy ? {r: xy / Math.sqrt(xx * yy), at: x => my + xy / xx * (x - mx), inv: y => mx + (y - my) * xx / xy} : null;
 }
+// side-by-side places for dots that share a spot on one axis: pos = where each sits along the other axis (px), a dot is
+// d px wide. The place is a column: 0 = on the spot, then 1, -1, 2, -2 ... where no neighbour is in the way
+function swarm(pos, d) {
+  const col = pos.map(() => 0), cols = {};
+  for (const i of pos.map((_, i) => i).sort((a, b) => pos[a] - pos[b]))
+    for (let k = 0; ; k++) {
+      const c = k % 2 ? (k + 1) / 2 : -k / 2;
+      if (!(pos[i] - cols[c] < d)) { col[i] = c; cols[c] = pos[i]; break; }
+    }
+  return col;
+}
 function renderVs() {
   const {x, y, h} = vsSet, X = VS[x], Y = VS[y], o = base(), now = latest().cartoons, pts = [];
-  let young = 0, unknown = 0;
+  let young = 0, unknown = 0, unread = 0;
+  // Facebook plays its own copy, which starts on the finished cartoon: its numbers say nothing about this time
+  const byMain = x === "main" || y === "main", skip = byMain ? "facebook" : null;
   for (const n of Object.keys(now)) {
     if (!postedAt(now[n])) continue;
     const c = cartoonAt(readings(n), h);
     if (!c) { young++; continue; }
-    c.fol = followersAt(n, h);
+    if (skip) delete c[skip];
+    c.fol = followersAt(n, h, skip);
+    c.main = ((DATA.main_point || {})[n] || [null])[0];
+    if (byMain && c.main == null) unread++;
     const vx = X.of(c), vy = Y.of(c);
     if ((x === "followers" || y === "followers") && c.fol == null) unknown++;
     if (vx != null && vy != null) pts.push({n, vx, vy, ex: isEst(c, x), ey: isEst(c, y)});
   }
   const est = pts.filter(q => q.ex || q.ey).length;
-  $("vsCount").textContent = [`${pts.length} cartoon${pts.length === 1 ? "" : "s"}`, est && `○ ${est} estimated`, young && `${young} too new`, unknown && `${unknown} posted before tracking`].filter(Boolean).join(" · ");
+  $("vsCount").textContent = [`${pts.length} cartoon${pts.length === 1 ? "" : "s"}`, est && `○ ${est} estimated`, young && `${young} too new`, unknown && `${unknown} posted before tracking`,
+    unread && `${unread} without a main point`, byMain && on().some(p => p.k === skip) && "without Facebook (its copy opens on the finished cartoon)"].filter(Boolean).join(" · ");
   const top = vals => vals.length ? vsTop(vals) : {max: 1, step: 1};
   const tx = top(pts.map(q => q.vx)), ty = top(pts.map(q => q.vy));
   // the line and its % come from the dots as drawn, hits at the edge, so they match what you see and one hit can't make them
@@ -1090,14 +1110,20 @@ function renderVs() {
   }
   const show = (A, v, e) => (e ? "≈ " : "") + (A.show || fmt)(v), ink = css("--num"), paper = css("--surface-1");
   // off both axes = the same corner: side by side there, or only the last one shows
-  const corner = pts.filter(q => q.vx > tx.max && q.vy > ty.max), aside = q => [-74 * Math.max(0, corner.indexOf(q)), 0];
-  const axis = (A, end) => ({type: "value", min: 0, max: end.max, interval: end.step, axisTick: {show: false},
+  const corner = pts.filter(q => q.vx > tx.max && q.vy > ty.max);
+  // most videos show the main point from the first frame: those fan out around 0 s, in a step of room before it
+  const box = $("cVs"), len = [box.clientWidth - 100, box.clientHeight - 74], m = y === "main" ? 1 : 0, zero = byMain ? pts.filter(q => (m ? q.vy : q.vx) === 0) : [];
+  const col = swarm(zero.map(q => dots[pts.indexOf(q)][1 - m] / (m ? tx : ty).max * len[1 - m]), 19);
+  const wide = Math.max(1, ...col.map(c => 2 * Math.abs(c))), end = m ? ty : tx, room = len[m] * end.step / (end.max + end.step);
+  const by = Math.min(21, (2 * room - 24) / wide);
+  const aside = q => { const i = zero.indexOf(q); return i >= 0 ? (m ? [0, col[i] * by] : [col[i] * by, 0]) : [-74 * Math.max(0, corner.indexOf(q)), 0]; };
+  const axis = (A, end) => ({type: "value", min: A === VS.main && zero.length ? -end.step : 0, max: end.max, interval: end.step, axisTick: {show: false},
     name: A.name, nameTextStyle: {color: css("--text-secondary"), fontSize: 12}, splitLine: {lineStyle: {color: css("--grid")}}});
-  const label = k => k === "watch" ? v => fmt(v, 1) + " s" : v => fmt(v);
+  const label = k => v => v < 0 ? "" : (VS[k].show || fmt)(v);
   chart("cVs").setOption({
     ...o, legend: {show: false}, grid: {...o.grid, top: 44, right: 56, bottom: 30},
     tooltip: {...o.tooltip, trigger: "item", confine: true, formatter: d => { const q = pts[d.dataIndex];
-      return `<b>${num(q.n)} ${esc(now[q.n].title)}</b><br>${Y.name} <b>${show(Y, q.vy, q.ey)}</b><br>${X.name} <b>${show(X, q.vx, q.ex)}</b>`; }},
+      return `<b>${num(q.n)} ${esc(now[q.n].title)}</b><br>${Y.name} <b>${show(Y, q.vy, q.ey)}</b><br>${X.name} <b>${show(X, q.vx, q.ex)}</b>${byMain ? `<br><span style="opacity:.8">${esc(DATA.main_point[q.n][1])}</span>` : ""}`; }},
     xAxis: {...o.xAxis, ...axis(X, tx), nameLocation: "middle", nameGap: 28, axisLabel: {...o.xAxis.axisLabel, formatter: label(x)}},
     // the Y name lies flat above the axis: turned sideways it was cut off whenever the tick numbers were short (card #825)
     yAxis: {...o.yAxis, ...axis(Y, ty), nameLocation: "end", nameGap: 18, axisLabel: {...o.yAxis.axisLabel, formatter: label(y)},
